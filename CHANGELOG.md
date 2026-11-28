@@ -3,6 +3,42 @@
 > 此文件记录了该软件包所有重要的变更
 > 文件格式基于 [Keep a Changelog](http://keepachangelog.com/en/1.0.0/) 更新日志规范，且此项目版本号遵循 [语义化版本](http://semver.org/spec/v2.0.0.html) 规范
 
+## [6.0.0] - 2026-11-28
+
+破坏式重写。移除旧的原生 DLL 与三个重复组件，底层改为 .NET 的 `System.IO.Ports`。
+
+### 新增
+
+- 新增 `SerialPortDevice` 组件，合并原 `SerialPort` / `SerialPortController` / `SerialPortManager` 的全部功能。
+- 新增 `FrameFramer` 拆包器，支持 `Raw` / `Delimiter` / `FixedLength` / `HeaderLength` 四种模式，处理粘包、半包与噪声重同步；`HeaderLength` 支持 1~4 字节长度字段、大小端、`LengthIncludesHeader`。
+- 新增 `Checksums`：CRC16-MODBUS、XOR8、SUM8、SUM16，收发两侧共用；发送时可通过 `SendWithChecksum` 自动附加。
+- 新增 `SerialConvert`：宽松的十六进制解析（空格 / 短横线 / 冒号 / 逗号 / `0x` 前缀），错误信息带字符位置。
+- 新增 `SerialLink`：后台读线程 + 帧队列 + 主线程派发，配 `SerialStatistics` 统计收发字节、帧数、丢弃字节、队列溢出与校验失败。
+- 新增 `SerialPortRegistry`：枚举本机串口（自然排序）并阻止同一个 COM 口被两个链路重复打开。
+- 新增 `ISerialTransport` 抽象与 `SimulatedTransport`，链路可以脱离硬件做单元测试。
+- 新增 `SerialEventRule`：按帧前缀（十六进制或文本）匹配具名事件，替代 5.x 的 `eventKeyStart` / `eventKeyLength` 截取。
+- 新增编辑器串口控制台窗口（菜单 **Tools → DreemurrStudio → 串口控制台**）：实时收发日志、连接参数、拆包配置、统计与最近一帧。
+- 新增 `SerialPortDevice` 自定义 Inspector：端口下拉、打开/关闭、统计概览。
+- 新增 `Tests/SerialPortDemo.unity` 演示场景与 `SerialPortDemoPresenter`。
+- 新增 `Tests/EditMode` 单元测试 33 例：拆包、校验、转换、链路、真机回环。
+- 新增 USB HID 访问（仅 Windows）：`HidManager` / `HidDevice` / `HidDeviceBehaviour`，直接 P/Invoke `hid.dll` 与 `setupapi.dll`；附 `Documentation~/USB-HID-Handover.md` 交接文档。
+- 新增 `Runtime/link.xml`，避免 IL2CPP 裁剪 `System.IO.Ports` 相关类型。
+
+### 更改
+
+- 串口参数由 `PortInfo` 拆分为 `SerialPortSettings`（连接参数）与 `FrameConfig`（拆包与校验）。
+- 所有回调统一在主线程触发，不再是后台线程回调。
+- 读数据由 `Update()` 轮询改为后台线程阻塞读 + 队列，读超时默认 100 ms。
+- 配置仍以 JSON 存放于 `StreamingAssets/Configs/ComConfigs`，但结构不兼容 5.x。
+- 包依赖新增 `com.dreemurrstudio.core`（HID 回调切主线程使用 `UnityMainThreadDispatcher`）。
+
+### 移除
+
+- 删除 `Runtime/Port/Port.cs` 及 `cnCommWrapper.dll`（x86 / x86_64）。
+- 删除 `Runtime/UsbHid/USBAPI.cs` 及 `USBDll.dll`（x86 / x86_64），改用 HID API。
+- 删除 `SerialPort` / `SerialPortController` / `SerialPortManager` / `SerialPortDebugUIPanel` / `IPortDataCheck`。
+- 删除 `Prefabs/SerialPort.prefab`、`Prefabs/SerialPortController.prefab`、`Tests/SerialPortTest.unity`。
+- 移除对 Odin Inspector 的依赖。
 ## [5.4.0] - 2026-3-18]
 ### 新增
 - 新增 `SerialPortManager` 类，此类使用.Net的 `System.IO.Ports.SerialPort` 类实现了一个更底层的串口管理器，提供了更直接的串口连接和数据收发功能，拥有更好的兼容性和可扩展性。其用法与 `SerialPort` 基本一致，建议优先使用该类进行串口通信，后续经过测试后将完全替代 `SerialPort` 类

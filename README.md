@@ -1,150 +1,229 @@
-﻿# Unity 串口通信模块 (Serial Port Module)
+# Unity 串口通信模块 (Serial Port Module)
 
 ## 概述
 
-本模块为 Unity 项目提供了一套完整、强大且易于配置的串口（COM Port）通信解决方案。它封装了底层的串口操作，提供了两种功能级别的工作组件，并集成了数据包处理、事件转发和校验码生成等高级功能
+本模块提供 Unity 项目里访问串口（COM）与 USB HID 设备的能力，覆盖两类典型场景：
 
-该模块旨在帮助开发者快速实现 Unity 应用程序与外部硬件设备（如 Arduino、PLC、传感器等）之间稳定可靠的数据交换
+* **低频事件型设备**：玩家互动装置、按钮面板。数据包很短（例如 `A0`、`FF`），一次读取就是一条消息。
+* **高频数据流设备**：心电仪、压力/称重传感器。每秒上百包，通常有固定包头与长度字段，必须处理粘包与半包。
 
-## 核心功能
+6.0.0 是一次完全重写：底层换成 .NET 自带的 `System.IO.Ports`，不再附带 `cnCommWrapper.dll` / `USBDll.dll` 这类预编译原生 DLL；5.x 里 `SerialPort` / `SerialPortController` / `SerialPortManager` 三个几乎相同的组件合并为一个 `SerialPortDevice`。**升级前请阅读文末的迁移对照表。**
 
-*   **两种模式**: 提供 `SerialPort` (基础) 和 `SerialPortController` (高级) 两种组件，以适应不同复杂度的通信需求
-*   **可视化配置**: 基于 Odin Inspector 提供了友好的 Inspector 面板，所有参数（端口号、波特率等）均可轻松配置
-*   **外部化配置**: 支持将串口配置保存为 JSON 文件并存放于 `StreamingAssets` 目录，允许在程序打包后动态修改串口参数
-*   **数据包解析**: `SerialPortController` 支持基于“起始标志位”和“包长度”的自动数据包拆分与拼接，能有效处理连续、高速的数据流
-*   **事件驱动**: 可将接收到的特定数据自动映射为 `UnityEvent`，实现低耦合的事件驱动式编程
-*   **校验码支持**: 发送数据时可自动计算并附加 **CRC16**, **XOR**, **SUM** 等多种校验码，确保数据传输的完整性
-*   **全局单例访问**: 提供静态的 `GetInstance()` 方法，方便在任何脚本中快速获取串口实例
-*   **编辑器内调试**: 提供模拟发送和接收数据的功能，方便在没有物理设备的情况下进行开发和调试
+## 核心特性
 
-## 组件选择
+* **四种拆包模式**：`Raw`（一次读取成帧）、`Delimiter`（分隔符）、`FixedLength`（定长）、`HeaderLength`（包头 + 长度字段）。半包自动缓冲拼接，噪声自动重同步并计数。
+* **四种校验码**：CRC16-MODBUS、XOR8、SUM8、SUM16；发送时自动追加，接收时按配置校验。
+* **后台读线程 + 主线程派发**：读串口在独立线程，拆包后进队列，`Update()` 里统一在主线程派发事件，业务侧可以直接改 UI。
+* **端口占用保护**：同一个 COM 口被两个链路打开时 Windows 会让其中一方静默收不到数据，`SerialPortRegistry` 在打开前就拦下并给出明确错误。
+* **可替换传输层**：`ISerialTransport` 让链路可以跑在真实串口、模拟数据或自定义传输上，因此拆包/收发逻辑都能离线单测。
+* **配置外部化**：串口参数与拆包配置可以存成 JSON 放到 `StreamingAssets`，打包后仍可修改。
+* **编辑器工具**：串口控制台窗口（实时收发、切拆包模式、手动发任意数据）与 `SerialPortDevice` 的自定义 Inspector。
+* **USB HID**：零二进制依赖的 Windows HID 访问（枚举、读报告、写报告、Feature Report），附交接文档。
 
-| 特性 | `SerialPort` (基础组件) | `SerialPortController` (高级组件) |
+## 依赖项
+
+| 依赖 | 版本 | 用途 |
 | :--- | :--- | :--- |
-| **适用场景** | 通信频率较低、数据包结构简单固定 | 通信频率高、数据流连续、需要处理粘包/断包问题 |
-| **数据处理** | 将接收缓冲区的数据视为一个完整包 | 自动在数据流中寻找包头，拼接和拆分数据包 |
-| **核心优势** | 配置简单，快速使用 | 处理高频/复杂数据流，功能更全面 |
+| `com.dreemurrstudio.core` | 1.0.0 | `UnityMainThreadDispatcher`（HID 回调切主线程） |
 
-**建议**: 如果不确定，可以从 `SerialPort` 开始，它可以处理数据长度统一，且收发频率不超过 20次/秒的数据流，在大部分情况下已经足够使用；如果遇到数据粘包或断包问题，再切换到 `SerialPortController` 以利用其高级功能
+`System.IO.Ports` 由 Unity 自带的 Mono / .NET 提供，**不需要**额外包。IL2CPP 下已通过 `Runtime/link.xml` 保护相关类型不被裁剪。
 
----
-
-## 快速开始
-
-### 1. 依赖项
-
-*   **Odin Inspector**: 本模块的编辑器界面依赖于该插件。请确保项目中已导入 Odin Inspector
-
-### 2. 安装与设置
-
-1.  在场景中创建一个新的空对象（例如命名为 "SerialPort"）
-2.  将 `SerialPort` (或 `SerialPortController`) 组件添加到该对象上
-3.  在 Inspector 面板中配置以下核心参数：
-    *   **Port ID**: 硬件设备连接的 COM 端口号（例如 3）
-    *   **Baud Rate**: 波特率，必须与硬件设备设置一致（例如 9600）
-    *   **Data Format**: 选择 `hex` (十六进制) 或 `ascii` (字符串)
-4.  点击 **"保存配置"** 按钮，模块会自动在 `Assets/StreamingAssets/[配置目录]` 目录下生成一个与游戏对象同名的 JSON 配置文件（[配置目录]可自定义，默认为 `Configs/ComConfigs`），如果提示未找到文件，请确保目录文件夹位置已创建
-
-### 3. 发送数据
-
-在你的任何脚本中，通过直接指定或 `GetInstance()` 获取串口实例并调用 `Send` 方法
-
-```csharp 示例代码
-using DreemurrStudio.SerialPortSystem;
-using UnityEngine;
-public class MyDeviceController : MonoBehaviour 
-{ 
-    void Start() 
-    { 
-        // 获取串口实例 SerialPortController myPort = SerialPortController.GetInstance("MyDevicePort");
-        // 1. 发送表示十六进制值的字符串
-        myPort.Send("AA 55 01 00 FF");
-
-        // 2. 发送字节数组
-        byte[] data = { 0xAA, 0x55, 0x02, 0x00, 0xFF };
-        myPort.Send(data);
-
-        // 3. 发送并自动添加 CRC16 校验码
-        // 模块会自动计算 data 的 CRC16 校验码并附加到末尾后发送
-        myPort.Send(data, SerialPort.CheckCodeType.CRC16, 2);
-    }
-}
-```
-
-### 4. 接收数据
-
-接收数据主要有两种方式：**C# 事件** 和 **Unity 事件**
-
-#### 方式一：通过 C# Action 订阅 (推荐)
-
-这种方式性能更好，代码更清晰
-```csharp 示例代码
-using DreemurrStudio.SerialPortSystem;
-using UnityEngine; 
-using System;
-
-public class MyDataReceiver : MonoBehaviour 
-{ 
-    private SerialPortController myPort;
-    void Start()
-    {
-        // 获取并缓存串口实例
-        myPort = SerialPortController.GetInstance(0);
-
-        // 订阅16进制数据包接收事件
-        myPort.OnHexPacketReceived += HandleHexData;
-    }
-
-    private void HandleHexData(byte[] data)
-    {
-        // 在这里处理接收到的有效数据包
-        Debug.Log("收到数据包: " + BitConverter.ToString(data));
-    }
-
-    void OnDestroy()
-    {
-        // 销毁时务必取消订阅，以防内存泄漏
-        if (myPort != null)
-            myPort.OnHexPacketReceived -= HandleHexData;
-    }
-}
-```
-
-#### 方式二：通过 UnityEvent 转发
-
-这种方式允许你在 Inspector 面板中直接拖拽对象和方法，适合快速实现或非程序员使用
-
-1.  在 `SerialPortController` 组件的 Inspector 中，勾选 **"使用 Unity 事件"**
-2.  配置 **"事件字符串键值"** 的起始位和长度。例如，如果你的数据包前2个字节是命令代码，则 `eventKeyStart` 设为 0，`eventKeyLength` 设为 4 (2个字节=4个十六进制字符)
-3.  在 **"注册的串口事件"** 列表中添加新事件：
-    *   **Name**: 定义一个事件名，例如 "ButtonDown"
-    *   **Key**: 设置要匹配的键值，例如 "010A"
-4.  在 `OnReceiveSerialByteEvent` 事件栏中，点击 "+" 号，将你的脚本组件拖入，并选择要执行的公共方法
-
-现在，当模块收到一个以 `010A` 开头的数据包时，就会自动调用你指定的方法
-```csharp 示例代码
-using UnityEngine;
-public class MyGameEvents : MonoBehaviour 
-{ 
-    // 这个方法需要是 public 的，以便在 Inspector 中挂载指定
-    public void OnSerialEvent(string eventName, byte[] data)
-    { 
-        if (eventName == "ButtonDown") 
-        Debug.Log("接收到按下按钮指令！"); 
-    } 
-}
-```
-
-如果你想测试该模块是否正确地生效，可以打开插件目录下的 `Tests/SerialPortTest.unity` 场景，进入运行模式并结合串口助手软件进行测试
+* 仅在 Windows / macOS / Linux 的 Standalone 与 Editor 下可用；WebGL 等平台编译即使通过，运行时也会抛 `NotSupportedException`。
+* USB HID 部分**仅 Windows**（`hid.dll` / `setupapi.dll` P/Invoke）。
 
 ---
 
-## 高级用法：数据包处理
+## 一、快速开始
 
-当硬件高频率持续发送数据时，可能会出现多个数据包粘连在一起（"粘包"）或一个数据包被分成几次接收（"断包"）的情况。`SerialPortController` 的包处理功能可以解决这个问题
+### 1. 挂组件
 
-1.  在 `SerialPortController` 组件的 Inspector 中，勾选 **"使用包处理"**
-2.  **Packet Flag**: 设置你的数据包起始标志。例如，如果每个数据包都以 `AA BB` 开头，就填入 `AABB`
-3.  **Packet Length**: 设置每个数据包的**固定**字节长度。如果长度可变，请保持 `-1`
+1. 场景里新建空物体（例如 `SerialPortDevice`）。
+2. 添加组件 **DreemurrStudio → 串口设备 (Serial Port Device)**。
+3. 在 Inspector 里配置 **Port Name**（如 `COM3`）、**Baud Rate**（如 `9600`）、数据位/校验位/停止位。
+4. 需要拆包时在 **Frame Config** 里选模式；默认 `Raw` 表示每次读取到的数据整段就是一帧。
 
-启用后，模块会持续在接收到的数据流中搜索 `AABB`，一旦找到，就会根据 `Packet Length` 尝试提取一个完整的数据包，然后才将这个干净的数据包传递给后续的处理逻辑
+### 2. 收发数据
+
+```csharp
+using DreemurrStudio.SerialPortSystem;
+using DreemurrStudio.SerialPortSystem.Core;
+using UnityEngine;
+
+public class MyDeviceController : MonoBehaviour
+{
+    [SerializeField] private SerialPortDevice device;
+
+    private void OnEnable()
+    {
+        // 收到任意一帧都会触发；帧数据是拆包后的完整一帧，不含跨帧残留。
+        device.FrameReceived += OnFrame;
+        // 命中 Event Rules 的帧会额外触发一次，带规则名。
+        device.EventReceived += OnEvent;
+    }
+
+    private void OnDisable()
+    {
+        device.FrameReceived -= OnFrame;
+        device.EventReceived -= OnEvent;
+    }
+
+    private void OnFrame(SerialFrame frame)
+    {
+        Debug.Log($"第 {frame.Sequence} 帧，{frame.Length} 字节：{frame.ToHex()}");
+    }
+
+    private void OnEvent(string eventName, SerialFrame frame)
+    {
+        if (eventName == "按下") { /* ... */ }
+    }
+
+    public void SendStart()
+    {
+        device.SendHex("A0 01 02 03");            // 十六进制字符串，分隔符随意
+        device.SendText("HELLO" + "\r\n");          // 按 Settings.Encoding 编码
+        device.SendWithChecksum(new byte[] { 0xA0, 0x01, 0x02, 0x03 });  // 追加 FrameConfig.Checksum
+    }
+}
+```
+
+不开 `autoOpen` 时手动调用 `device.Open()` / `device.Close()`；返回 `false` 表示打开失败，原因见 `device.Link.LastError`。
+
+### 3. 事件规则（可选）
+
+**Event Rules** 把「帧以某个字节序列开头」映射成一个具名事件，避免在业务里写一堆 `if`：
+
+| 字段 | 说明 |
+| :--- | :--- |
+| Name | 事件名，派发时传给 `onFrameEvent` / `EventReceived` |
+| Key | 匹配前缀。`Key Is Text` 未勾选时按十六进制解析（`A0 01`），勾选后按文本前缀匹配 |
+| Ignore Case | 文本匹配是否忽略大小写 |
+| Include Payload | 事件里是否携带完整帧（关闭时只给事件名） |
+
+未命中任何规则的帧事件名为空字符串，仍然会触发 `FrameReceived`。
+
+### 4. 配置文件
+
+`device.SaveConfig()` 把当前 `settings` + `frameConfig` + `eventRules` 写到
+`Assets/StreamingAssets/Configs/ComConfigs/<物体名>.json`（运行时为 `Application.streamingAssetsPath` 下同路径），
+`device.LoadConfig()` 读回并重建链路。目录可自定义，路径由 `ResolveConfigPath(string fileName)` 给出。
+
+---
+
+## 二、拆包模式（Frame Config）
+
+| 模式 | 适用场景 | 关键字段 |
+| :--- | :--- | :--- |
+| `Raw` | 低频事件设备（`A0`、`FF`）。一次读取到的字节就是一条消息 | — |
+| `Delimiter` | 文本协议，`\r\n`、`;` 等分隔 | `Delimiter`（字节）、`Include Delimiter` |
+| `FixedLength` | 每包长度完全固定 | `Fixed Length` |
+| `HeaderLength` | 高频量表设备，固定包头后跟长度字段 | `Header`、`Fixed Total Length`（>0 时忽略长度字段）、`Length Field Offset`、`Length Field Size`（1~4）、`Length Field Little Endian`、`Length Includes Header` |
+
+公共字段：
+
+* `Checksum` / `Checksum Little Endian`：帧尾校验码类型与字节序。非 `None` 时拆包器会自动补上校验码长度（长度字段只描述载荷即可）。
+* `Max Frame Length`：单帧上限，超过视为长度不可信，丢 1 字节重新找包头。
+* `Max Pending Bytes`：待拼接缓冲上限，防止设备一直不发分隔符时内存无限增长。
+* `Keep Invalid Frames`：校验失败时是否仍然把帧交给上层（默认丢弃并计入 `ChecksumFailures`）。
+
+`Raw` 模式不做拼接，因此**不适合**会粘包的高速流；`HeaderLength` 会在噪声里自动重新同步，并统计 `DiscardedBytes`。
+
+## 三、统计与故障
+
+`device.Statistics`（`SerialStatistics`）字段：
+
+| 字段 | 含义 |
+| :--- | :--- |
+| `BytesReceived` / `BytesSent` | 底层读到的 / 写出的字节数 |
+| `FramesReceived` / `FramesSent` | 成帧数 |
+| `DiscardedBytes` | 拆包重同步时丢弃的噪声字节 |
+| `DroppedFrames` | 队列满时丢掉的最旧帧数 |
+| `ChecksumFailures` | 校验失败的帧数 |
+| `Faults` | 读线程异常次数 |
+
+链路级故障通过 `device.onLinkFault`（UnityEvent<string>）或 `Link.Faulted` 事件抛出，`Link.LastError` 保存最近一条错误。
+
+## 四、编辑器工具
+
+* **串口控制台**：菜单 **Tools → DreemurrStudio → 串口控制台 (Serial Port Console)**。左侧是收发日志（含时间戳与方向），右侧是连接参数、拆包配置、统计与最近一帧；支持在运行中切换端口与拆包模式、手动发送任意十六进制数据。窗口只在编辑器内可用，不参与打包。
+* **自定义 Inspector**：`SerialPortDevice` 的 Inspector 顶部有端口下拉（自动列出本机串口）、打开/关闭按钮、打开控制台按钮与实时统计。
+* **演示场景**：`Tests/SerialPortDemo.unity`。A / B 两条链路对发，验证拆包、收发与统计。场景里两个设备的默认端口是 `COM7` / `COM8`（需要一对互通的虚拟串口），换机器时改 `Settings.Port Name` 即可。
+
+## 五、USB HID（仅 Windows）
+
+```csharp
+using DreemurrStudio.SerialPortSystem.USB;
+
+// 枚举所有 HID 设备
+foreach (var info in HidManager.Enumerate())
+    Debug.Log(info.DisplayName);   // VID_1234&PID_5678 厂商 产品
+
+// 按 VID/PID 打开并读取输入报告
+foreach (var info in HidManager.Enumerate(0x1234, 0x5678))
+{
+    var device = HidDevice.Open(info, out var error);
+    if (device == null) { Debug.LogError(error); continue; }
+
+    device.ReportReceived += report => Debug.Log("收到 " + report.Length + " 字节");
+    device.StartReading();
+    device.Write(new byte[] { 0x00, 0x01, 0x02 });   // 第 0 字节是 Report ID
+    break;
+}
+```
+
+也可以直接挂 `HidDeviceBehaviour` 组件，按 VID/PID 或产品名匹配，事件走 UnityEvent。
+
+细节与已知限制（热插拔需要手动 Rescan、报告长度包含 Report ID 等）见 `Documentation~/USB-HID-Handover.md`。
+
+## 六、测试
+
+| 测试 | 内容 |
+| :--- | :--- |
+| `Tests/EditMode/FrameFramerTests.cs` | 四种模式的粘包、半包、重同步、超长缓冲 |
+| `Tests/EditMode/ChecksumsTests.cs` | CRC16-MODBUS 标准向量（`123456789` → `0x4B37`）、XOR/SUM、篡改必失败 |
+| `Tests/EditMode/SerialConvertTests.cs` | 五种十六进制写法、奇数位与非法字符报错、文本编解码、配置校验 |
+| `Tests/EditMode/SerialLinkTests.cs` | 模拟链路收发、队列溢出丢最旧、发送统计、自动追加校验码 |
+| `Tests/EditMode/LoopbackTests.cs` | `[Explicit]` 真机回环，端口不存在或被占用时自动跳过 |
+
+`Tests/SerialPortDemo.unity` 是手动验收场景：打开两个口后各点一次「发送」，两侧统计与日志应各出现一帧。
+
+## 七、从 5.x 迁移
+
+| 5.x | 6.0.0 |
+| :--- | :--- |
+| `SerialPort` / `SerialPortController` / `SerialPortManager` | 统一为 `SerialPortDevice`（三者行为差异靠 `FrameConfig` 表达） |
+| `GetInstance()` / `GetInstance(string)` | 删除。场景里直接持有组件引用，或用 `FindFirstObjectByType<SerialPortDevice>()` |
+| `PortInfo`（portID / baudRate / bufferLength / format / validDataStart…） | `SerialPortSettings`（portName / baudRate / dataBits / parity / stopBits / encoding…）+ `FrameConfig` |
+| `validDataStart` / `validDataLength` / `eventKeyStart` / `eventKeyLength` | `FrameConfig` 的拆包模式 + `SerialEventRule`（`Key` / `Key Is Text`） |
+| `SerialEvent{ name, key }` | `SerialEventRule{ name, key, keyIsText, ignoreCase, includePayload }` |
+| `CheckCodeType{ None, CRC16, XOR, SUM }` | `ChecksumKind{ None, Crc16Modbus, Xor8, Sum8, Sum16 }` |
+| `DataFormat{ hex, ascii }` | `PayloadEncoding{ Hex, Ascii, Utf8 }` |
+| `Send(string, CheckCodeType, int)` | `SendHex(string)` / `SendWithChecksum(byte[])` + `FrameConfig.Checksum` |
+| `onReceiveSerialByteEvent` / `onReceiveSerialStrEvent` | `onFrameEvent`（事件名 + 十六进制）/ `onFrameText`（事件名 + 文本），另有 C# 事件 `FrameReceived` / `EventReceived` |
+| `ShowFullDebugLog` / `showFullEventLog` | `logConnection` / `logFrames` / `logEvents` / `logErrors` 四个开关 |
+| Odin Inspector 依赖 | 无。Inspector 与控制台都是原生 IMGUI / UI Toolkit |
+| `cnCommWrapper.dll` / `USBDll.dll` | 删除，改用 `System.IO.Ports` 与 `hid.dll` P/Invoke |
+
+配置文件格式也随之改变（JSON 结构不同），升级后需要重新保存一次配置。
+
+## 目录结构
+
+```
+com.dreemurrstudio.serialport/
+├── Runtime/
+│   ├── Core/          拆包、校验、转换、链路、注册表（纯 C#，可离线单测）
+│   ├── Transport/     ISerialTransport 实现：真实串口 / 模拟 / 不支持平台
+│   ├── Device/        SerialPortDevice（MonoBehaviour 门面）
+│   └── UsbHid/        Windows HID 访问与 HidDeviceBehaviour
+├── Editor/            串口控制台窗口、自定义 Inspector
+├── Tests/
+│   ├── EditMode/      拆包/校验/转换/链路/回环测试
+│   ├── Runtime/       演示场景脚本
+│   └── SerialPortDemo.unity
+└── Documentation~/    USB HID 交接文档
+```
+
+## 已知限制
+
+* `System.IO.Ports` 的 `DataReceived` 事件在 Mono 上不稳定，本模块改用后台线程阻塞读，因此读超时（`Read Timeout`，默认 100 ms）决定关闭串口时的响应延迟。
+* 端口名在 Linux 下是 `/dev/ttyUSB0` 这类路径，`SerialPortRegistry` 的占用保护按字符串比较，跨进程无效。
+* HID 部分未做热插拔监听，设备插拔后需要重新 `Rescan` / 重新打开。

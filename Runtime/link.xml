@@ -1,0 +1,16 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!--
+  保留 System.IO.Ports 供 IL2CPP 使用。
+  Mono 后端不会裁剪，但 IL2CPP 的托管代码剔除会把没有被直接引用的
+  System.IO.Ports 类型去掉，导致运行时找不到 SerialPort。
+-->
+<linker>
+  <assembly fullname="System">
+    <type fullname="System.IO.Ports.SerialPort" preserve="all" />
+    <type fullname="System.IO.Ports.SerialStream" preserve="all" />
+    <type fullname="System.IO.Ports.SerialPortStream" preserve="all" />
+    <type fullname="System.IO.Ports.Parity" preserve="all" />
+    <type fullname="System.IO.Ports.StopBits" preserve="all" />
+    <type fullname="System.IO.Ports.Handshake" preserve="all" />
+  </assembly>
+</linker>
