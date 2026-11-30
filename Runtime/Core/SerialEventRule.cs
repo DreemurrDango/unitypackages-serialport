@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using UnityEngine;
 
 namespace DreemurrStudio.SerialPortSystem
 {
@@ -9,19 +10,19 @@ namespace DreemurrStudio.SerialPortSystem
     [Serializable]
     public sealed class SerialEventRule
     {
-        /// <summary>事件名，会作为参数传给 UnityEvent。</summary>
+        [Tooltip("事件名，会作为参数传给 UnityEvent，业务侧用它区分「玩家按了哪个按钮」。")]
         public string name = "Event";
 
-        /// <summary>匹配键。Hex 模式下形如 "A0" 或 "A0 01"，文本模式下形如 "PING"。</summary>
+        [Tooltip("匹配键。十六进制模式形如 A0 或 A0 01；文本模式形如 PING。")]
         public string key = "A0";
 
-        /// <summary>true 时按文本比较（区分大小写可另设），false 时按十六进制字节比较。</summary>
+        [Tooltip("勾选后按文本比较（配合「忽略大小写」），不勾选则按十六进制字节比较。")]
         public bool keyIsText = false;
 
-        /// <summary>文本比较时是否忽略大小写。</summary>
+        [Tooltip("文本比较时是否忽略大小写。")]
         public bool ignoreCase = true;
 
-        /// <summary>把整帧数据作为事件参数一起抛给 UnityEvent（关闭可减少字符串分配）。</summary>
+        [Tooltip("把整帧数据一起抛给 UnityEvent。关闭可以少分配一个字符串，只传事件名。")]
         public bool includePayload = true;
 
         public SerialEventRule() { }

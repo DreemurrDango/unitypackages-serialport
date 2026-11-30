@@ -349,9 +349,14 @@ namespace DreemurrStudio.SerialPortSystem.Core
                     continue;
                 }
 
-                if (count <= 0) continue;
+                if (count <= 0)
+                {
+                    FlushIfIdle();
+                    continue;
+                }
 
                 Statistics.AddBytesReceived(count);
+                _lastDataTicks = _clock.ElapsedTicks;
                 Consume(buffer, count);
             }
         }
@@ -381,6 +386,60 @@ namespace DreemurrStudio.SerialPortSystem.Core
 
             if (frames.Count == 0) return;
 
+            lock (_sync)
+            {
+                foreach (var frame in frames)
+                {
+                    while (_frames.Count >= _queueCapacity)
+                    {
+                        _frames.Dequeue();
+                        Statistics.AddDroppedFrame();
+                    }
+                    _frames.Enqueue(frame);
+                    Statistics.AddFrameReceived();
+                }
+            }
+        }
+
+        /// <summary>
+        /// 空闲断帧：串口没有包边界，事件型设备发完一串字节就停，
+        /// 超过 FrameConfig.idleFlushMs 没有新字节时把残留当成最后一帧交出去。
+        /// </summary>
+        private void FlushIfIdle()
+        {
+            var timeoutMs = FrameConfig != null ? FrameConfig.idleFlushMs : 0;
+            if (timeoutMs <= 0) return;
+            if (PendingBytes <= 0) return;
+
+            var idleMs = (_clock.ElapsedTicks - _lastDataTicks) * 1000.0 / Stopwatch.Frequency;
+            if (idleMs < timeoutMs) return;
+
+            var frames = new List<SerialFrame>(4);
+            try
+            {
+                long discarded;
+                lock (_framerSync)
+                {
+                    _framer.Flush(_clock.ElapsedTicks, frames);
+                    discarded = _framer.DiscardedBytes - _discardedSnapshot;
+                    _discardedSnapshot = _framer.DiscardedBytes;
+                }
+                if (discarded > 0) Statistics.AddDiscardedBytes((int)discarded);
+            }
+            catch (Exception ex)
+            {
+                Statistics.AddFault();
+                QueueFault("空闲断帧失败", ex);
+                return;
+            }
+
+            _lastDataTicks = _clock.ElapsedTicks;
+            if (frames.Count == 0) return;
+            Enqueue(frames);
+        }
+
+        private void Enqueue(List<SerialFrame> frames)
+        {
             lock (_sync)
             {
                 foreach (var frame in frames)
@@ -439,6 +498,7 @@ namespace DreemurrStudio.SerialPortSystem.Core
 
         private long _discardedSnapshot;
         private long _checksumSnapshot;
+        private long _lastDataTicks;
 
         private void RebuildFramer()
         {

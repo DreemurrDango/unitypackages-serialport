@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using UnityEngine;
 
 namespace DreemurrStudio.SerialPortSystem.Core
 {
@@ -22,39 +23,53 @@ namespace DreemurrStudio.SerialPortSystem.Core
     [Serializable]
     public sealed class FrameConfig
     {
+        [Tooltip("怎么把字节流切成帧：\n原始：每次读到的字节就是一帧，适合 A0、FF 这种事件型设备；\n分隔符：按 \\r\\n 这类分隔符切帧，适合文本协议；\n固定长度：每 N 字节一帧；\n包头+长度：先找到包头，再读长度字段取整帧，适合心电/压力这类高频量表设备。")]
         public FrameMode mode = FrameMode.Raw;
 
-        /// <summary>Delimiter 模式的分隔符。</summary>
+        [Tooltip("分隔符模式下用来切帧的字节，例如 0D 0A 表示 \\r\\n。其它模式忽略此项。")]
         public byte[] delimiter = { 0x0D, 0x0A };
-        /// <summary>Delimiter 模式是否把分隔符本身算进帧内容。</summary>
+
+        [Tooltip("分隔符模式：勾选后分隔符本身也算进帧内容。")]
         public bool includeDelimiter = false;
 
-        /// <summary>FixedLength 模式的帧长度。</summary>
+        [Tooltip("固定长度模式：每帧的字节数。")]
         public int fixedLength = 8;
 
-        /// <summary>HeaderLength 模式的包头字节序列。</summary>
+        [Tooltip("包头+长度模式：帧头的字节序列，例如 AA 55。其它模式忽略此项。")]
         public byte[] header = { 0xAA, 0x55 };
-        /// <summary>HeaderLength 模式：大于 0 时直接按此总长取帧，忽略长度字段。</summary>
+
+        [Tooltip("包头+长度模式：大于 0 时直接按这个总长度取帧，不再读长度字段。适合长度固定的协议。")]
         public int fixedTotalLength = 0;
-        /// <summary>长度字段相对帧首的偏移（含包头）。</summary>
+
+        [Tooltip("包头+长度模式：长度字段相对帧首（包头第一个字节）的偏移。默认 2 表示包头占 2 字节后紧跟长度。")]
         public int lengthFieldOffset = 2;
-        /// <summary>长度字段字节数，1~4。</summary>
+
+        [Tooltip("包头+长度模式：长度字段占几个字节，1~4。")]
         public int lengthFieldSize = 1;
+
+        [Tooltip("包头+长度模式：长度字段是否低字节在前（小端）。多数设备是小端，MODBUS 也是。")]
         public bool lengthFieldLittleEndian = true;
-        /// <summary>长度字段的值是否就是整帧长度（含包头与长度字段本身）。</summary>
+
+        [Tooltip("包头+长度模式：长度字段里的值是否已经包含包头与长度字段本身。\n不勾选（默认）= 长度只描述它之后的载荷，总长会自动加上包头和校验码。")]
         public bool lengthIncludesHeader = false;
 
-        /// <summary>帧尾校验码类型。None 表示不校验。</summary>
+        [Tooltip("帧尾校验码类型：None 不校验；CRC16-MODBUS 最常见；XOR8/SUM8/SUM16 用于简单协议。设为非 None 后，接收时会自动校验，发送时可以用 SerialPortDevice.SendWithChecksum 自动追加。")]
         public ChecksumKind checksum = ChecksumKind.None;
-        /// <summary>16 位校验码的字节序（true = 低字节在前，CRC16/MODBUS 就是这种）。</summary>
+
+        [Tooltip("16 位校验码的字节序：勾选为低字节在前（CRC16/MODBUS 就是这种）。")]
         public bool checksumLittleEndian = true;
 
-        /// <summary>单帧上限，超过则丢弃当前字节并重新同步。默认 64 KB。</summary>
+        [Tooltip("单帧最大字节数。超过这个值会判定为找错包头并重新同步，默认 64 KB。")]
         public int maxFrameLength = 65536;
-        /// <summary>待拼接缓冲上限，防止一直没有分隔符/包头时无限增长。</summary>
+
+        [Tooltip("拆包缓冲区上限，防止一直没有分隔符/包头时内存无限增长，默认 1 MB。")]
         public int maxPendingBytes = 1048576;
-        /// <summary>校验失败时是否仍然把帧交给上层。</summary>
+
+        [Tooltip("校验失败时是否仍然把帧交给上层。默认丢弃；排查协议时可以临时勾上，看看到底收到了什么。")]
         public bool keepInvalidFrames = false;
+
+        [Tooltip("自动断帧超时（毫秒），0 表示关闭。\n串口没有「一包」的概念，事件型设备（A0 01 这种）发完就停，收多少算一帧没法确定。\n这里约定：超过这个时间没有新字节，就把拆包缓存里剩下的字节当成最后一帧交出去。\n量表这类连续数据流不要依赖它，用「包头+长度」模式才可靠。")]
+        public int idleFlushMs = 6000;
 
         public bool Validate(out string error)
         {
@@ -111,6 +126,11 @@ namespace DreemurrStudio.SerialPortSystem.Core
                     break;
             }
 
+            if (idleFlushMs < 0 || idleFlushMs > 600000)
+            {
+                error = "自动断帧超时必须在 0~600000 毫秒之间（0 表示关闭）";
+                return false;
+            }
             if (maxFrameLength < 1)
             {
                 error = "单帧上限必须大于 0";

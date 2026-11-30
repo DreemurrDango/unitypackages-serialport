@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using UnityEngine;
 
 namespace DreemurrStudio.SerialPortSystem.Core
 {
@@ -47,21 +48,43 @@ namespace DreemurrStudio.SerialPortSystem.Core
     [Serializable]
     public sealed class SerialPortSettings
     {
+        [Tooltip("端口名，例如 COM7。可以在 SerialPortDevice 的检查器里用下拉框选择本机现有串口；\n换机器后串口号变了，就在这里改，或者改用「端口名自动」。")]
         public string portName = "COM1";
+
+        [Tooltip("波特率。必须与设备手册一致，常见值 9600 / 19200 / 38400 / 57600 / 115200。")]
         public int baudRate = 9600;
+
+        [Tooltip("校验位。绝大多数设备是 None；只有设备手册明确写了时才改。")]
         public SerialParity parity = SerialParity.None;
+
+        [Tooltip("数据位。一般填 8；老设备可能是 7 位。")]
         public int dataBits = 8;
+
+        [Tooltip("停止位。一般填 1。")]
         public SerialStopBits stopBits = SerialStopBits.One;
+
+        [Tooltip("流控方式。绝大多数设备用 None；RS-232 硬件流控选 RequestToSend。")]
         public SerialHandshake handshake = SerialHandshake.None;
+
+        [Tooltip("DTR 信号电平。个别设备靠它判断「上位机是否在线」，收不到数据时可以试试勾上。")]
         public bool dtrEnable = false;
+
+        [Tooltip("RTS 信号电平。一般不用；把它当电源脚用的板子需要勾上。")]
         public bool rtsEnable = false;
-        /// <summary>单次阻塞读取的超时（毫秒）。越小越容易及时响应关闭请求，1~60000。</summary>
+
+        [Tooltip("单次阻塞读取的超时（毫秒），1~60000。越小越容易及时响应关闭请求，但空转也更多。")]
         public int readTimeout = 100;
-        /// <summary>写入超时（毫秒），0 表示一直等待，最大 60000。</summary>
+
+        [Tooltip("写入超时（毫秒），0 表示一直等待，最大 60000。")]
         public int writeTimeout = 1000;
+
+        [Tooltip("驱动层读取缓冲区字节数（256~1048576）。高频数据流可以调大。")]
         public int readBufferSize = 4096;
+
+        [Tooltip("驱动层写入缓冲区字节数（256~1048576）。")]
         public int writeBufferSize = 2048;
-        /// <summary>把帧转成文本时使用的编码。</summary>
+
+        [Tooltip("把帧转成文本时使用的编码：Hex 显示成 A0 01，Ascii/Utf8 按文本解码。")]
         public PayloadEncoding encoding = PayloadEncoding.Utf8;
 
         /// <summary>在打开端口之前做一次完整校验，把非法配置挡在运行期之外。</summary>

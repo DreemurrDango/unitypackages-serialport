@@ -95,13 +95,36 @@ namespace DreemurrStudio.SerialPortSystem.Core
         public void Flush(long timestampTicks, List<SerialFrame> output)
         {
             if (_pendingCount <= 0) return;
-            if (_config.mode == FrameMode.Delimiter || _config.mode == FrameMode.FixedLength)
+
+            if (_config.mode == FrameMode.HeaderLength)
             {
-                var copy = new byte[_pendingCount];
-                Buffer.BlockCopy(_pending, 0, copy, 0, _pendingCount);
-                _pendingCount = 0;
-                Emit(copy, 0, copy.Length, timestampTicks, output, validate: false);
+                // 残留不是以包头开头时说明只是噪声尾巴，直接丢掉；
+                // 以包头开头、但长度字段说还差几个字节的，说明设备把一帧拆成了两次发送，
+                // 只要残留的帧头是完整的就按半帧交出去，交给业务侧按事件处理。
+                if (!StartsWithHeader()) 
+                {
+                    DiscardedBytes += _pendingCount;
+                    _pendingCount = 0;
+                    return;
+                }
             }
+
+            var copy = new byte[_pendingCount];
+            Buffer.BlockCopy(_pending, 0, copy, 0, _pendingCount);
+            _pendingCount = 0;
+            Emit(copy, 0, copy.Length, timestampTicks, output, validate: false);
+        }
+
+        private bool StartsWithHeader()
+        {
+            var header = _config.header;
+            if (header == null || header.Length == 0) return false;
+            if (_pendingCount < header.Length) return false;
+            for (var i = 0; i < header.Length; i++)
+            {
+                if (_pending[i] != header[i]) return false;
+            }
+            return true;
         }
 
         private void Append(byte[] data, int offset, int count)

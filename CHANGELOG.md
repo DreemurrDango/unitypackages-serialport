@@ -1,7 +1,28 @@
-﻿# 更新日志
+# 更新日志
 
 > 此文件记录了该软件包所有重要的变更
 > 文件格式基于 [Keep a Changelog](http://keepachangelog.com/en/1.0.0/) 更新日志规范，且此项目版本号遵循 [语义化版本](http://semver.org/spec/v2.0.0.html) 规范
+
+## [6.0.1] - 2026-11-30
+
+### 新增
+
+- 新增「自动断帧」`FrameConfig.idleFlushMs`（默认 6000 ms，0 关闭）：`SerialLink` 在无新字节超过该时长后调用 `FrameFramer.Flush`，把缓冲残留作为一帧交出；`Flush` 同时支持 `HeaderLength` 模式，残留不以包头开头时计入 `DiscardedBytes`。
+- `SerialPortDevice` 新增端口名自动模式 `SerialPortNameMode.AutoByPattern` 与 `namePattern`（默认 `COM[2-9]`，正则忽略大小写），`Open()` 前从 `SerialPortRegistry.GetPortNames()` 里挑第一个匹配且未被占用的端口；新增 `ResolvePortName`、`SetPortNameMode`、`NameMode`、`NamePattern`、`ConfigPath`。
+- `SerialPortDevice` 新增 `loadConfigOnEnable`（默认开启）与 `configFileName`，`OnEnable` 自动载入同名 JSON 配置；`LoadConfig` 改为 `JsonUtility.FromJsonOverwrite` 原地覆盖，保持 Inspector 对象引用；配置文件内容增加 `nameMode` / `namePattern`。
+- `SerialPortDevice.SaveConfig` 增加文件名参数；`SendWithChecksum(byte[] payload, ChecksumKind kind)` 重载，允许运行时选择校验类型。
+- `SerialPortSettings` / `FrameConfig` / `SerialEventRule` / `SerialPortDevice` 的全部字段与 UnityEvent 补充中文 `[Tooltip]`。
+- 演示场景重做为单人视角的串口调试界面（参考常见串口调试助手）：左「串口设置」（端口下拉、自动匹配正则、波特率/数据位/校验位/停止位、打开按钮、状态与统计、模拟设备开关），中「接收区」（十六进制/文本、时间戳、自动断帧毫秒、计数、清空），右「发送区」（自定义十六进制或文本、校验码、实际发出字节预览、定时发送）。
+- 新增 `Tests/Runtime/RemoteDeviceSimulator.cs`：占用另一个串口模拟远端设备，收到 `A0` 开头回 `A0 01 4F 4B`、`B1` 开头回 `B1 05`，其它原样回显，可主动发帧。
+
+### 移除
+
+- 删除 `Editor/SerialPortConsoleWindow.cs` 串口控制台窗口。串口本身的验证交给专门的调试助手，Unity 侧只保留自定义 Inspector。
+
+### 更改
+
+- `SerialPortDeviceEditor` 重做为「串口助手」面板：端口下拉与手输、匹配模式与正则、串口参数、DTR/RTS、拆包模式与校验码、打开/关闭/重建、配置路径与存取、实时统计，下方保留默认字段列表。
+- `FrameConfig.Validate` 增加 `idleFlushMs` 的 0~600000 校验。
 
 ## [6.0.0] - 2026-11-28
 

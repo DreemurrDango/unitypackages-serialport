@@ -16,8 +16,10 @@
 * **后台读线程 + 主线程派发**：读串口在独立线程，拆包后进队列，`Update()` 里统一在主线程派发事件，业务侧可以直接改 UI。
 * **端口占用保护**：同一个 COM 口被两个链路打开时 Windows 会让其中一方静默收不到数据，`SerialPortRegistry` 在打开前就拦下并给出明确错误。
 * **可替换传输层**：`ISerialTransport` 让链路可以跑在真实串口、模拟数据或自定义传输上，因此拆包/收发逻辑都能离线单测。
-* **配置外部化**：串口参数与拆包配置可以存成 JSON 放到 `StreamingAssets`，打包后仍可修改。
-* **编辑器工具**：串口控制台窗口（实时收发、切拆包模式、手动发任意数据）与 `SerialPortDevice` 的自定义 Inspector。
+* **配置外部化**：串口参数与拆包配置可以存成 JSON 放到 `StreamingAssets`，打包后仍可修改；支持「启动时自动载入配置文件」。
+* **端口名自动匹配**：配置里端口名可以写成「按正则匹配」，安装到新机器后串口号变了也能自动挑到正确的口。
+* **中文 Tooltip**：`SerialPortDevice` 以及 `SerialPortSettings` / `FrameConfig` / `SerialEventRule` 的每个字段都有中文说明，鼠标悬停即可看到。
+* **编辑器工具**：`SerialPortDevice` 的自定义 Inspector（端口下拉、参数、配置存取、实时统计），不再提供内置的串口调试窗口。
 * **USB HID**：零二进制依赖的 Windows HID 访问（枚举、读报告、写报告、Feature Report），附交接文档。
 
 ## 依赖项
@@ -103,9 +105,24 @@ public class MyDeviceController : MonoBehaviour
 
 ### 4. 配置文件
 
-`device.SaveConfig()` 把当前 `settings` + `frameConfig` + `eventRules` 写到
-`Assets/StreamingAssets/Configs/ComConfigs/<物体名>.json`（运行时为 `Application.streamingAssetsPath` 下同路径），
-`device.LoadConfig()` 读回并重建链路。目录可自定义，路径由 `ResolveConfigPath(string fileName)` 给出。
+`device.SaveConfig()` 把当前 `settings` + `frameConfig` + `eventRules` + 端口名匹配模式写到
+`Assets/StreamingAssets/Configs/ComConfigs/<文件名>.json`（运行时为 `Application.streamingAssetsPath` 下同路径），
+文件名默认取 `configFileName`，为空时回退到端口名。`device.LoadConfig()` 读回并重建链路。
+
+Inspector 顶部有「保存配置 / 从配置载入 / 在文件夹中显示」三个按钮，勾选 **Load Config On Enable** 后，
+`OnEnable` 会自动读取同名配置文件——这样同一份工程拷到现场主机，只要改一次 JSON 就能对上新的串口号。
+
+### 5. 端口名自动匹配
+
+安装到实际主机后串口号常常与开发机不同（USB 转串口拔插也会变号）。把 `Name Mode` 设为
+**Auto By Pattern**，并给出正则可让组件自己挑端口：
+
+| 字段 | 说明 |
+| :--- | :--- |
+| Name Pattern | 匹配可用串口的正则，默认 `COM[2-9]`，忽略大小写 |
+| 解析时机 | `Open()` 之前；命中的端口会写回 `Settings.PortName` |
+
+被其它链路占用的端口会被跳过；一个都没匹配到时 `Open()` 返回 `false`，原因在 `Link.LastError`。
 
 ---
 
@@ -124,6 +141,7 @@ public class MyDeviceController : MonoBehaviour
 * `Max Frame Length`：单帧上限，超过视为长度不可信，丢 1 字节重新找包头。
 * `Max Pending Bytes`：待拼接缓冲上限，防止设备一直不发分隔符时内存无限增长。
 * `Keep Invalid Frames`：校验失败时是否仍然把帧交给上层（默认丢弃并计入 `ChecksumFailures`）。
+* `Idle Flush Ms`（自动断帧）：超过这么多毫秒没有新字节，就把缓冲里的残留当成一帧交出来，供**没有明确分隔符/长度字段**的设备使用（例如按键面板在空闲后才算一包）。默认 6000，填 0 关闭。
 
 `Raw` 模式不做拼接，因此**不适合**会粘包的高速流；`HeaderLength` 会在噪声里自动重新同步，并统计 `DiscardedBytes`。
 
@@ -144,9 +162,20 @@ public class MyDeviceController : MonoBehaviour
 
 ## 四、编辑器工具
 
-* **串口控制台**：菜单 **Tools → DreemurrStudio → 串口控制台 (Serial Port Console)**。左侧是收发日志（含时间戳与方向），右侧是连接参数、拆包配置、统计与最近一帧；支持在运行中切换端口与拆包模式、手动发送任意十六进制数据。窗口只在编辑器内可用，不参与打包。
-* **自定义 Inspector**：`SerialPortDevice` 的 Inspector 顶部有端口下拉（自动列出本机串口）、打开/关闭按钮、打开控制台按钮与实时统计。
-* **演示场景**：`Tests/SerialPortDemo.unity`。A / B 两条链路对发，验证拆包、收发与统计。场景里两个设备的默认端口是 `COM7` / `COM8`（需要一对互通的虚拟串口），换机器时改 `Settings.Port Name` 即可。
+> 6.0.1 起移除了内置的「串口控制台」窗口：串口本身的验证用专门的调试助手（如 sscom、串口猎人）更直接，Unity 侧只需要保证「能连上、能收发」。
+
+* **自定义 Inspector**：`SerialPortDevice` 的 Inspector 顶部是「串口助手」区——端口下拉（自动列出本机串口、可手动输入）、端口名匹配模式与正则、波特率/数据位/校验位/停止位/流控、DTR/RTS、拆包模式与校验码、打开/关闭/重建链路、配置文件路径与存/取按钮、实时统计；下方才是默认的字段列表（全部带中文 Tooltip）。
+* **演示场景**：`Tests/SerialPortDemo.unity`。左侧是串口设置，中间是接收区，右侧是发送区，布局参照常见串口调试助手：
+
+  | 区域 | 内容 |
+  | :--- | :--- |
+  | 串口设置 | 端口下拉、自动匹配正则、波特率/数据位/校验位/停止位、打开按钮、连接状态、统计；下方是「模拟远端设备」开关 |
+  | 接收区 | 十六进制 / 文本显示切换、时间戳、自动断帧毫秒数、收发字节计数、清空 |
+  | 发送区 | 任意十六进制或文本、校验码（CRC16-MODBUS / XOR8 / SUM8 / SUM16）、实际发出的字节预览、定时发送 |
+
+  场景里只有 **一个** `SerialPortDevice`（默认 `COM7`）参与实际业务；另一个口由 `RemoteDeviceSimulator`
+  占用（默认 `COM8`），它会在收到 `A0` 开头的数据时回 `A0 01 4F 4B`、收到 `B1` 开头时回 `B1 05`，
+  所以即使现场没有真实硬件，也能把整条链路走通。
 
 ## 五、USB HID（仅 Windows）
 
@@ -184,7 +213,8 @@ foreach (var info in HidManager.Enumerate(0x1234, 0x5678))
 | `Tests/EditMode/SerialLinkTests.cs` | 模拟链路收发、队列溢出丢最旧、发送统计、自动追加校验码 |
 | `Tests/EditMode/LoopbackTests.cs` | `[Explicit]` 真机回环，端口不存在或被占用时自动跳过 |
 
-`Tests/SerialPortDemo.unity` 是手动验收场景：打开两个口后各点一次「发送」，两侧统计与日志应各出现一帧。
+`Tests/SerialPortDemo.unity` 是手动验收场景：点「启动 / 关闭模拟设备」让 `COM8` 上线，再点「打开串口」连上 `COM7`，
+在发送区输入 `A0 01 02 03` 回车，接收区应出现 `收 4B A0 01 4F 4B`（模拟设备的回包）。
 
 ## 七、从 5.x 迁移
 
@@ -200,7 +230,7 @@ foreach (var info in HidManager.Enumerate(0x1234, 0x5678))
 | `Send(string, CheckCodeType, int)` | `SendHex(string)` / `SendWithChecksum(byte[])` + `FrameConfig.Checksum` |
 | `onReceiveSerialByteEvent` / `onReceiveSerialStrEvent` | `onFrameEvent`（事件名 + 十六进制）/ `onFrameText`（事件名 + 文本），另有 C# 事件 `FrameReceived` / `EventReceived` |
 | `ShowFullDebugLog` / `showFullEventLog` | `logConnection` / `logFrames` / `logEvents` / `logErrors` 四个开关 |
-| Odin Inspector 依赖 | 无。Inspector 与控制台都是原生 IMGUI / UI Toolkit |
+| Odin Inspector 依赖 | 无。Inspector 使用原生 IMGUI |
 | `cnCommWrapper.dll` / `USBDll.dll` | 删除，改用 `System.IO.Ports` 与 `hid.dll` P/Invoke |
 
 配置文件格式也随之改变（JSON 结构不同），升级后需要重新保存一次配置。
@@ -214,10 +244,10 @@ com.dreemurrstudio.serialport/
 │   ├── Transport/     ISerialTransport 实现：真实串口 / 模拟 / 不支持平台
 │   ├── Device/        SerialPortDevice（MonoBehaviour 门面）
 │   └── UsbHid/        Windows HID 访问与 HidDeviceBehaviour
-├── Editor/            串口控制台窗口、自定义 Inspector
+├── Editor/            SerialPortDevice 自定义 Inspector
 ├── Tests/
 │   ├── EditMode/      拆包/校验/转换/链路/回环测试
-│   ├── Runtime/       演示场景脚本
+│   ├── Runtime/       演示场景脚本与模拟远端设备
 │   └── SerialPortDemo.unity
 └── Documentation~/    USB HID 交接文档
 ```
