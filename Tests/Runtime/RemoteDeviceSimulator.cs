@@ -29,6 +29,9 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
         [Tooltip("每秒额外主动上报几条量表数据（0 表示不主动上报）。用来演示高频数据流。")]
         public int streamHz = 0;
 
+        [Tooltip("启动场景时自动占用端口。演示场景没有「启动模拟设备」按钮，靠它让 COM8 一进 Play 就在线；\n现场没有这一对虚拟串口时关掉即可，不影响事件调试。")]
+        public bool autoOpen = true;
+
         private readonly object _sync = new object();
         private readonly List<byte> _received = new List<byte>();
         private SerialPort _port;
@@ -103,6 +106,11 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             }
 
             SerialPortRegistry.Release(portName, this);
+        }
+
+        private void Start()
+        {
+            if (autoOpen) Open();
         }
 
         private void OnDestroy() => Close();

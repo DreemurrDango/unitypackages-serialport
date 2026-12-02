@@ -27,6 +27,7 @@ namespace DreemurrStudio.SerialPortSystem.Core
         public FrameMode mode = FrameMode.Raw;
 
         [Tooltip("分隔符模式下用来切帧的字节，例如 0D 0A 表示 \\r\\n。其它模式忽略此项。")]
+        [HexBytes(64, "0D 0A")]
         public byte[] delimiter = { 0x0D, 0x0A };
 
         [Tooltip("分隔符模式：勾选后分隔符本身也算进帧内容。")]
@@ -36,6 +37,7 @@ namespace DreemurrStudio.SerialPortSystem.Core
         public int fixedLength = 8;
 
         [Tooltip("包头+长度模式：帧头的字节序列，例如 AA 55。其它模式忽略此项。")]
+        [HexBytes(64, "AA 55")]
         public byte[] header = { 0xAA, 0x55 };
 
         [Tooltip("包头+长度模式：大于 0 时直接按这个总长度取帧，不再读长度字段。适合长度固定的协议。")]

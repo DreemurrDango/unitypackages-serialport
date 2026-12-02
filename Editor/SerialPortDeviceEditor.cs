@@ -1,17 +1,18 @@
-using System;
+﻿using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using DreemurrStudio.SerialPortSystem;
 using DreemurrStudio.SerialPortSystem.Core;
-using Object = UnityEngine.Object;
 
 namespace DreemurrStudio.SerialPortSystem.EditorTools
 {
     /// <summary>
-    /// SerialPortDevice 的检查器：
-    /// 上半部分是面向使用者的「串口助手」——挑端口、调参数、存/读配置文件、开关串口；
-    /// 下半部分是序列化字段本身（带逐项 Tooltip）与运行期统计。
-    /// 这里不做收发调试，收发请到游戏内的演示场景或用专门的串口调试助手。
+    /// SerialPortDevice 的检查器。
+    ///
+    /// 所有字段只出现一次：串口参数、端口名解析、连接开关、配置文件合成一个「连接」区块，
+    /// 剩下的拆包、事件规则、日志、UnityEvent 由 DrawDefaultInspector 画。
+    /// 以前上半部分是手画的助手区、下半部分又 DrawDefaultInspector，同一个字段会出现两块。
     /// </summary>
     [CustomEditor(typeof(SerialPortDevice))]
     [CanEditMultipleObjects]
@@ -22,7 +23,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
         private static readonly string[] ParityLabels = { "None（无）", "Odd（奇）", "Even（偶）", "Mark（标记）", "Space（空格）" };
         private static readonly string[] StopLabels = { "1", "1.5", "2" };
         private static readonly string[] DataBitsLabels = { "5", "6", "7", "8" };
-        private static readonly string[] NameModeLabels = { "固定端口名", "自动匹配（正则）" };
+        private static readonly string[] HandshakeLabels = { "None", "XOnXOff", "RequestToSend", "RequestToSendXOnXOff" };
 
         private SerialPortDevice Device => (SerialPortDevice)target;
 
@@ -46,40 +47,45 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
         {
             serializedObject.Update();
 
-            DrawAssistantHeader();
-            DrawPortRow();
-            DrawParameterRows();
+            DrawConnectionSection();
             DrawSwitchRow();
             DrawConfigRows();
             DrawStatistics();
 
-            EditorGUILayout.Space(10f);
-            DrawDefaultInspector();
+            EditorGUILayout.Space(8f);
+            DrawSerializedSections();
 
             serializedObject.ApplyModifiedProperties();
         }
 
-        // ------------------------------------------------------------ 串口助手
+        // ------------------------------------------------------------ 连接
 
-        private void DrawAssistantHeader()
-        {
-            EditorGUILayout.Space(4f);
-            var style = new GUIStyle(EditorStyles.boldLabel) { fontSize = 12 };
-            EditorGUILayout.LabelField("串口助手", style);
-            EditorGUILayout.HelpBox(
-                "这里只负责「连上设备」：选端口、对参数、存配置。\n" +
-                "实际收发请在游戏里跑（见 Tests/SerialPortDemo 演示场景），或者用专门的串口调试助手对照。",
-                MessageType.None);
-        }
-
-        private void DrawPortRow()
+        /// <summary>
+        /// 串口参数整块：只有这一处画 settings，字段在 SerialPortSettings 里，
+        /// 用 PropertyField 逐项画才能拿到它自己的 Tooltip。
+        /// </summary>
+        private void DrawConnectionSection()
         {
             var settingsProp = serializedObject.FindProperty("settings");
             var portProp = settingsProp.FindPropertyRelative("portName");
+
+            EditorGUILayout.LabelField("连接", EditorStyles.boldLabel);
+
+            DrawPortRow(portProp);
+            DrawParameterRows(settingsProp);
+        }
+
+        private void DrawPortRow(SerializedProperty portProp)
+        {
+            var modeProp = serializedObject.FindProperty("nameMode");
+            var patternProp = serializedObject.FindProperty("namePattern");
+            var autoMode = (SerialPortNameMode)modeProp.enumValueIndex == SerialPortNameMode.AutoByPattern;
+
             var ports = SerialPortRegistry.GetPortNames();
 
             EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.PrefixLabel(new GUIContent("端口", "本机枚举到的串口。选「手动输入」可以直接填 COM10 这类名字。"));
+            EditorGUILayout.PrefixLabel(new GUIContent("端口", "本机枚举到的串口。选「手动输入…」可以直接填 COM10 这类名字。"));
+            GUI.enabled = !autoMode;
 
             var choices = new string[ports.Length + 1];
             choices[0] = "手动输入…";
@@ -100,37 +106,36 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
                 portProp.stringValue = EditorGUILayout.TextField(portProp.stringValue);
             }
 
+            GUI.enabled = true;
             if (GUILayout.Button("刷新", GUILayout.Width(48f))) Repaint();
             EditorGUILayout.EndHorizontal();
 
-            if (ports.Length == 0)
+            if (autoMode)
+            {
+                EditorGUILayout.BeginHorizontal();
+                EditorGUILayout.PrefixLabel(new GUIContent("匹配规则", "自动模式：从本机串口里挑第一个匹配这条正则的口，忽略大小写。默认 COM[2-9]；要匹配 COM10 以上写 COM\\d+。"));
+                patternProp.stringValue = EditorGUILayout.TextField(patternProp.stringValue);
+                EditorGUILayout.EndHorizontal();
+                EditorGUILayout.HelpBox("自动模式下，上面填的端口名只在没有匹配项时作为提示；打开串口时会被匹配到的口覆盖。", MessageType.Info);
+            }
+            else if (ports.Length == 0)
             {
                 EditorGUILayout.HelpBox("没有枚举到本机串口。确认设备已插好、驱动已装；也可以直接手动填 COM7。", MessageType.Warning);
             }
 
-            // 端口名自动模式
-            var modeProp = serializedObject.FindProperty("nameMode");
-            var patternProp = serializedObject.FindProperty("namePattern");
             EditorGUILayout.PropertyField(modeProp, new GUIContent("端口名解析",
-                "固定：用上面填的端口名。\n自动：从本机串口里挑第一个匹配正则的口，适合换机器后串口号变化。"));
-            if ((SerialPortNameMode)modeProp.enumValueIndex == SerialPortNameMode.AutoByPattern)
-            {
-                EditorGUILayout.PropertyField(patternProp, new GUIContent("匹配规则",
-                    ".NET 正则、忽略大小写。默认 COM[2-9] 匹配 COM2~COM9；要匹配 COM10 以上写 COM\\d+。"));
-            }
+                "固定：始终用上面填的端口名。\n自动：从本机串口里按正则挑一个，适合把配置拷到另一台机器、串口号变化的情况。"));
         }
 
-        private void DrawParameterRows()
+        private void DrawParameterRows(SerializedProperty settingsProp)
         {
-            var settingsProp = serializedObject.FindProperty("settings");
-
             EditorGUILayout.BeginHorizontal();
             EditorGUILayout.PrefixLabel(new GUIContent("波特率", "必须与设备手册一致。"));
             var baudProp = settingsProp.FindPropertyRelative("baudRate");
             var baudIndex = ArrayIndexOf(BaudRates, baudProp.intValue);
-            var newBaudIndex = EditorGUILayout.Popup(baudIndex, BaudLabels);
-            if (newBaudIndex >= 0) baudProp.intValue = BaudRates[newBaudIndex];
-            baudProp.intValue = EditorGUILayout.IntField(baudProp.intValue, GUILayout.Width(80f));
+            var newBaudIndex = EditorGUILayout.Popup(Mathf.Max(0, baudIndex), BaudLabels);
+            if (newBaudIndex >= 0 && newBaudIndex < BaudRates.Length) baudProp.intValue = BaudRates[newBaudIndex];
+            baudProp.intValue = EditorGUILayout.IntField(baudProp.intValue, GUILayout.Width(70f));
             EditorGUILayout.EndHorizontal();
 
             EditorGUILayout.BeginHorizontal();
@@ -142,40 +147,28 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
 
             EditorGUILayout.BeginHorizontal();
             EditorGUILayout.PrefixLabel(new GUIContent("校验位", "绝大多数设备是 None。"));
-            settingsProp.FindPropertyRelative("parity").enumValueIndex =
-                EditorGUILayout.Popup(settingsProp.FindPropertyRelative("parity").enumValueIndex, ParityLabels);
+            var parityProp = settingsProp.FindPropertyRelative("parity");
+            parityProp.enumValueIndex = EditorGUILayout.Popup(parityProp.enumValueIndex, ParityLabels);
             EditorGUILayout.EndHorizontal();
 
             EditorGUILayout.BeginHorizontal();
             EditorGUILayout.PrefixLabel(new GUIContent("停止位", "一般 1。"));
-            settingsProp.FindPropertyRelative("stopBits").enumValueIndex =
-                EditorGUILayout.Popup(settingsProp.FindPropertyRelative("stopBits").enumValueIndex, StopLabels);
+            var stopProp = settingsProp.FindPropertyRelative("stopBits");
+            stopProp.enumValueIndex = EditorGUILayout.Popup(stopProp.enumValueIndex, StopLabels);
             EditorGUILayout.EndHorizontal();
 
             EditorGUILayout.BeginHorizontal();
             EditorGUILayout.PrefixLabel(new GUIContent("流控", "一般 None；RS-232 硬件流控选 RequestToSend。"));
-            settingsProp.FindPropertyRelative("handshake").enumValueIndex =
-                EditorGUILayout.Popup(settingsProp.FindPropertyRelative("handshake").enumValueIndex,
-                    new[] { "None", "XOnXOff", "RequestToSend", "RequestToSendXOnXOff" });
+            var hsProp = settingsProp.FindPropertyRelative("handshake");
+            hsProp.enumValueIndex = EditorGUILayout.Popup(hsProp.enumValueIndex, HandshakeLabels);
             EditorGUILayout.EndHorizontal();
 
             EditorGUILayout.BeginHorizontal();
             EditorGUILayout.PrefixLabel(new GUIContent("DTR / RTS", "个别设备靠这两根信号判断上位机是否在线、或者当电源脚用。"));
-            settingsProp.FindPropertyRelative("dtrEnable").boolValue =
-                EditorGUILayout.ToggleLeft("DTR", settingsProp.FindPropertyRelative("dtrEnable").boolValue, GUILayout.Width(70f));
-            settingsProp.FindPropertyRelative("rtsEnable").boolValue =
-                EditorGUILayout.ToggleLeft("RTS", settingsProp.FindPropertyRelative("rtsEnable").boolValue, GUILayout.Width(70f));
-            EditorGUILayout.EndHorizontal();
-
-            var frameProp = serializedObject.FindProperty("frameConfig");
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.PrefixLabel(new GUIContent("拆包 / 校验", "怎么把字节流切成帧，以及帧尾有没有校验码。"));
-            frameProp.FindPropertyRelative("mode").enumValueIndex =
-                EditorGUILayout.Popup(frameProp.FindPropertyRelative("mode").enumValueIndex,
-                    new[] { "原始 Raw", "分隔符", "固定长度", "包头+长度" });
-            frameProp.FindPropertyRelative("checksum").enumValueIndex =
-                EditorGUILayout.Popup(frameProp.FindPropertyRelative("checksum").enumValueIndex,
-                    new[] { "无校验", "CRC16-MODBUS", "XOR8", "SUM8", "SUM16" });
+            var dtrProp = settingsProp.FindPropertyRelative("dtrEnable");
+            var rtsProp = settingsProp.FindPropertyRelative("rtsEnable");
+            dtrProp.boolValue = EditorGUILayout.ToggleLeft("DTR", dtrProp.boolValue, GUILayout.Width(70f));
+            rtsProp.boolValue = EditorGUILayout.ToggleLeft("RTS", rtsProp.boolValue, GUILayout.Width(70f));
             EditorGUILayout.EndHorizontal();
         }
 
@@ -226,6 +219,12 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
                 "把当前这套参数存成 JSON，运行时由 SerialPortDevice 自动读取。\n" +
                 "放在 StreamingAssets/Configs/ComConfigs 下，装机后可以直接改文本，不必重新打包。"), EditorStyles.boldLabel);
 
+            var nameProp = serializedObject.FindProperty("configFileName");
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.PrefixLabel(new GUIContent("文件名", "留空 = 用本 GameObject 的名字，跟着物体改名走。\n填了就固定用这个名字，不受端口号和物体名影响。"));
+            nameProp.stringValue = EditorGUILayout.TextField(nameProp.stringValue);
+            EditorGUILayout.EndHorizontal();
+
             EditorGUILayout.BeginHorizontal();
             EditorGUILayout.PrefixLabel(new GUIContent("路径", "配置文件位置，相对于 StreamingAssets。"));
             EditorGUILayout.SelectableLabel(device.ConfigPath, EditorStyles.textField, GUILayout.Height(18f));
@@ -263,10 +262,6 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
                 }
             }
             EditorGUILayout.EndHorizontal();
-
-            var loadOnEnable = serializedObject.FindProperty("loadConfigOnEnable");
-            EditorGUILayout.PropertyField(loadOnEnable, new GUIContent("启动时自动载入",
-                "勾选后每次 OnEnable 先读配置文件；文件存在时以文件里的参数为准。"));
         }
 
         private void DrawStatistics()
@@ -289,6 +284,32 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             {
                 EditorGUILayout.HelpBox("拆包缓存里有 " + Device.Link.PendingBytes +
                                         " 字节还没凑成整帧。若一直涨，多半是拆包模式或包头设错了。", MessageType.Warning);
+            }
+        }
+
+        /// <summary>
+        /// 其余序列化字段（拆包、事件规则、日志、UnityEvent、运行行为）。
+        /// 已经在上面画过的 settings / nameMode / namePattern / configFileName / loadConfigOnEnable 跳过，
+        /// 避免同一个字段在同一个面板里出现两块。
+        /// </summary>
+        private void DrawSerializedSections()
+        {
+            var iterator = serializedObject.GetIterator();
+            var enterChildren = true;
+            while (iterator.NextVisible(enterChildren))
+            {
+                enterChildren = false;
+                switch (iterator.propertyPath)
+                {
+                    case "m_Script":
+                    case "settings":
+                    case "nameMode":
+                    case "namePattern":
+                    case "configFileName":
+                    case "loadConfigOnEnable":
+                        continue;
+                }
+                EditorGUILayout.PropertyField(iterator, true);
             }
         }
 

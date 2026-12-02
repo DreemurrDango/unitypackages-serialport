@@ -1,5 +1,4 @@
 using System.IO;
-using System.Text.RegularExpressions;
 using DreemurrStudio.SerialPortSystem.Core;
 using DreemurrStudio.SerialPortSystem.DEMO;
 using TMPro;
@@ -59,7 +58,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
 
             Tmp(root, "Title", 60f, -32f, 900f, 42f, "串口通信演示", 28f, Text, FontStyles.Bold);
             Tmp(root, "Subtitle", 60f, -74f, 1100f, 22f,
-                "单个串口设备 + 模拟远端设备 · 自定义收发内容 · 自动断帧与校验", 13f, Muted, FontStyles.Normal);
+                "单个串口设备 + 模拟远端设备 · 自定义收发内容 · 事件规则调试", 13f, Muted, FontStyles.Normal);
 
             var presenterGo = new GameObject("SerialPortDemo");
             var presenter = presenterGo.AddComponent<SerialPortDemoPresenter>();
@@ -69,8 +68,9 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             simulator.portName = "COM8";
             simulator.baudRate = 9600;
             simulator.autoReply = true;
+            simulator.autoOpen = true;
 
-            var deviceCard = Card(root, "DeviceCard", 60f, -110f, 600f, 830f, "01", "串口设置");
+            var deviceCard = Card(root, "DeviceCard", 60f, -110f, 600f, 830f, "01", "串口设置与事件调试");
             var receiveCard = Card(root, "ReceiveCard", 680f, -110f, 640f, 830f, "02", "接收区");
             var sendCard = Card(root, "SendCard", 1340f, -110f, 520f, 830f, "03", "发送区");
 
@@ -98,7 +98,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             Button(card, "RefreshPorts", 460f, y, 116f, 38f, "刷新", CardLine);
             y -= 50f;
 
-            presenter.autoNameToggle = Toggle(card, "AutoName", 24f, y, "端口名自动匹配（按正则从可用串口里挑）", 340f);
+            presenter.autoNameToggle = Toggle(card, "AutoName", 24f, y, "端口名自动匹配（按正则从可用串口里挑）", 380f);
             y -= 42f;
             presenter.namePatternInput = Input(card, "NamePattern", 176f, y, 268f, 34f, "COM[2-9]");
             Tmp(card, "PatternLabel", 24f, y, 148f, 34f, "匹配正则", 13f, Muted, FontStyles.Normal,
@@ -125,32 +125,37 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
                 new[] { "1", "1.5", "2" });
             y -= 60f;
 
-            presenter.openButton = Button(card, "OpenButton", 24f, y, 556f, 52f, "打开串口", Accent);
-            y -= 68f;
+            presenter.openButton = Button(card, "OpenButton", 24f, y, 556f, 50f, "打开串口", Accent);
+            y -= 66f;
 
-            presenter.statusText = Tmp(card, "Status", 24f, y, 556f, 26f, "○ 未连接", 15f, Dim, FontStyles.Bold);
-            y -= 32f;
-            presenter.configText = Tmp(card, "Config", 24f, y, 556f, 22f, string.Empty, 12f, Dim, FontStyles.Normal);
-            y -= 26f;
-            presenter.statsText = Tmp(card, "Stats", 24f, y, 556f, 86f, string.Empty, 13f, Text, FontStyles.Normal);
-            presenter.statsText.lineSpacing = 6f;
-            y -= 84f;
+            presenter.statusText = Tmp(card, "Status", 24f, y, 556f, 24f, "未连接", 15f, Dim, FontStyles.Bold);
+            y -= 28f;
+            presenter.configText = Tmp(card, "Config", 24f, y, 556f, 20f, string.Empty, 12f, Dim, FontStyles.Normal);
+            y -= 24f;
+            presenter.statsText = Tmp(card, "Stats", 24f, y, 556f, 48f, string.Empty, 12f, Text, FontStyles.Normal);
+            presenter.statsText.lineSpacing = 4f;
+            y -= 60f;
 
             HLine(card, "SepA", 24f, y, 556f, 1f, CardLine);
-            y -= 22f;
-            Tmp(card, "SimTitle", 24f, y, 556f, 22f, "模拟远端设备（不需要真实硬件）", 13f, Accent, FontStyles.Bold);
-            y -= 30f;
-            presenter.simText = Tmp(card, "SimText", 24f, y, 556f, 44f, string.Empty, 12f, Dim, FontStyles.Normal);
-            presenter.simText.lineSpacing = 4f;
+            y -= 26f;
+
+            Tmp(card, "EventTitle", 24f, y, 556f, 22f, "事件功能调试（无需硬件，直接把合成帧喂给规则）",
+                13f, Amber, FontStyles.Bold);
+            y -= 28f;
+
+            presenter.eventLogText = Tmp(card, "EventLog", 24f, y, 556f, 96f, "点下面的按钮合成一帧，命中规则后在这里显示。",
+                12f, Dim, FontStyles.Normal);
+            presenter.eventLogText.lineSpacing = 4f;
+            y -= 106f;
+
+            presenter.eventShortButton = Button(card, "EventShort", 24f, y, 178f, 44f, "A0 短事件", CardLine);
+            presenter.eventDirectionButton = Button(card, "EventDirection", 214f, y, 178f, 44f, "方向 03", CardLine);
+            presenter.eventJoystickButton = Button(card, "EventJoystick", 404f, y, 176f, 44f, "摇杆 03 / 05", CardLine);
             y -= 56f;
-            presenter.simPushButton = Button(card, "SimPush", 24f, y, 268f, 42f, "让远端主动发一帧", CardLine);
-            presenter.simToggleButton = Button(card, "SimToggle", 308f, y, 272f, 42f, "启动 / 关闭模拟设备", CardLine);
-            y -= 54f;
-            presenter.hintText = Tmp(card, "Hint", 24f, y, 556f, 120f, string.Empty, 12f, Dim, FontStyles.Normal);
+
+            presenter.hintText = Tmp(card, "Hint", 24f, y, 556f, 112f, string.Empty, 12f, Dim, FontStyles.Normal);
             presenter.hintText.lineSpacing = 5f;
             presenter.hintText.textWrappingMode = TextWrappingModes.Normal;
-
-
         }
 
         // ----------------------------------------------------------- 02 接收区
@@ -169,20 +174,27 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
             y -= 52f;
 
-            var logBg = Panel(card, "LogBg", 24f, y, 592f, 640f, FieldBg, _round);
-            Outline(logBg.gameObject, CardLine);
+            // 日志区是一个真正的滚动视窗：内容随行数增长，超出部分靠滚轮/拖动查看。
+            presenter.logScroll = ScrollView(card, "LogScroll", 24f, y, 592f, 600f, out var logContent);
+            presenter.logContent = logContent;
 
-            presenter.receiveText = Tmp(logBg, "Log", 14f, -12f, 564f, 616f, string.Empty, 12f, Text,
-                FontStyles.Normal);
-            presenter.receiveText.lineSpacing = 5f;
-            presenter.receiveText.overflowMode = TextOverflowModes.Ellipsis;
-            y -= 656f;
+            var line = Tmp(logContent, "LogLine", 0f, 0f, 560f, 18f, string.Empty, 12f, Text, FontStyles.Normal,
+                TextAlignmentOptions.TopLeft, VerticalAlignmentOptions.Top);
+            line.textWrappingMode = TextWrappingModes.Normal;
+            line.overflowMode = TextOverflowModes.Overflow;
+            line.lineSpacing = 2f;
+            line.gameObject.SetActive(false);
+            presenter.logLineTemplate = line;
+
+            y -= 616f;
 
             presenter.receiveCounterText = Tmp(card, "Counter", 24f, y, 592f, 24f, "收 0 B  ·  发 0 B", 12f, Dim,
                 FontStyles.Normal);
-            y -= 34f;
+            y -= 32f;
             presenter.clearButton = Button(card, "ClearButton", 24f, y, 180f, 44f, "清空接收", CardLine);
             presenter.resetCountersButton = Button(card, "ResetCounters", 220f, y, 180f, 44f, "计数复位", CardLine);
+            Tmp(card, "ScrollTip", 420f, y, 196f, 44f, "滚轮 / 拖动 查看历史", 12f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Right, VerticalAlignmentOptions.Middle);
         }
 
         // ----------------------------------------------------------- 03 发送区
@@ -257,8 +269,57 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             so.FindProperty("loadConfigOnEnable").boolValue = false;
             so.FindProperty("logConnection").boolValue = false;
             so.FindProperty("logFrames").boolValue = false;
+
+            // 预置四条规则，对应面板上的三个调试按钮：
+            // 短事件码只判断帧前缀；方向帧取第 4 位并按位值映射成 上/下/左/右；
+            // 摇杆帧同一条帧上取两次值（方向 + 幅度），演示「一帧多值」。
+            var rules = so.FindProperty("eventRules");
+            rules.arraySize = 0;
+            AddRule(rules, "短事件", EventMatchMode.Prefix, "A0", EventValueMode.None, 0, null);
+            AddRule(rules, "方向", EventMatchMode.Prefix, "01 02", EventValueMode.Byte, 3, new[]
+            {
+                new SerialEventValueMap(1, "上"),
+                new SerialEventValueMap(2, "下"),
+                new SerialEventValueMap(3, "左"),
+                new SerialEventValueMap(4, "右")
+            });
+            AddRule(rules, "摇杆方向", EventMatchMode.Prefix, "01 04", EventValueMode.Byte, 3, new[]
+            {
+                new SerialEventValueMap(1, "上"),
+                new SerialEventValueMap(2, "下"),
+                new SerialEventValueMap(3, "左"),
+                new SerialEventValueMap(4, "右")
+            });
+            AddRule(rules, "摇杆幅度", EventMatchMode.Prefix, "01 04", EventValueMode.Byte, 5, null);
+
             so.ApplyModifiedPropertiesWithoutUndo();
             return device;
+        }
+
+        private static void AddRule(SerializedProperty rules, string name, EventMatchMode mode, string key,
+            EventValueMode valueMode, int valueOffset, SerialEventValueMap[] maps)
+        {
+            var index = rules.arraySize;
+            rules.InsertArrayElementAtIndex(index);
+            var rule = rules.GetArrayElementAtIndex(index);
+            rule.FindPropertyRelative("name").stringValue = name;
+            rule.FindPropertyRelative("matchMode").enumValueIndex = (int)mode;
+            rule.FindPropertyRelative("key").stringValue = key;
+            rule.FindPropertyRelative("keyIsText").boolValue = false;
+            rule.FindPropertyRelative("valueMode").enumValueIndex = (int)valueMode;
+            rule.FindPropertyRelative("valueOffset").intValue = valueOffset;
+            rule.FindPropertyRelative("valueLength").intValue = 1;
+            rule.FindPropertyRelative("includePayload").boolValue = false;
+
+            var mapProp = rule.FindPropertyRelative("valueMaps");
+            mapProp.arraySize = maps == null ? 0 : maps.Length;
+            for (var i = 0; i < mapProp.arraySize; i++)
+            {
+                var item = mapProp.GetArrayElementAtIndex(i);
+                item.FindPropertyRelative("value").intValue = maps[i].value;
+                item.FindPropertyRelative("label").stringValue = maps[i].label ?? string.Empty;
+                item.FindPropertyRelative("name").stringValue = maps[i].name ?? string.Empty;
+            }
         }
 
         private static RectTransform Card(RectTransform root, string name, float x, float y, float w, float h,
@@ -271,7 +332,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             Tmp(idx, "Text", 0f, 0f, 34f, 20f, index, 11f, Hex("#08130F"), FontStyles.Bold,
                 TextAlignmentOptions.Center, VerticalAlignmentOptions.Middle);
 
-            Tmp(card, "Title", 72f, -20f, 400f, 22f, title, 16f, Text, FontStyles.Bold);
+            Tmp(card, "Title", 72f, -20f, 460f, 22f, title, 16f, Text, FontStyles.Bold);
             HLine(card, "Sep", 24f, -50f, w - 48f, 1f, CardLine);
             return card;
         }
@@ -446,6 +507,58 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             return toggle;
         }
 
+        /// <summary>
+        /// 带遮罩与纵向滚动的内容视窗。内容节点挂了 VerticalLayoutGroup + ContentSizeFitter，
+        /// 每行按自己的文字高度撑开，行数超出视窗高度就能滚——这样长消息也不会把后一行挤没。
+        /// </summary>
+        private static ScrollRect ScrollView(RectTransform parent, string name, float x, float y, float w, float h,
+            out RectTransform content)
+        {
+            var root = Panel(parent, name, x, y, w, h, FieldBg, _round);
+            Outline(root.gameObject, CardLine);
+
+            var viewport = new GameObject("Viewport", typeof(RectTransform), typeof(Image), typeof(RectMask2D))
+                .GetComponent<RectTransform>();
+            viewport.SetParent(root, false);
+            viewport.anchorMin = Vector2.zero;
+            viewport.anchorMax = Vector2.one;
+            viewport.offsetMin = new Vector2(10f, 8f);
+            viewport.offsetMax = new Vector2(-12f, -8f);
+
+            var viewportImage = viewport.GetComponent<Image>();
+            viewportImage.color = new Color(0f, 0f, 0f, 0f);
+            viewportImage.raycastTarget = true;
+
+            content = new GameObject("Content", typeof(RectTransform)).GetComponent<RectTransform>();
+            content.SetParent(viewport, false);
+            content.anchorMin = new Vector2(0f, 1f);
+            content.anchorMax = new Vector2(1f, 1f);
+            content.pivot = new Vector2(0.5f, 1f);
+            content.anchoredPosition = Vector2.zero;
+            content.sizeDelta = Vector2.zero;
+
+            var layout = content.gameObject.AddComponent<VerticalLayoutGroup>();
+            layout.childControlWidth = true;
+            layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+            layout.spacing = 2f;
+            layout.padding = new RectOffset(0, 0, 0, 4);
+
+            var fitter = content.gameObject.AddComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            var scroll = root.gameObject.AddComponent<ScrollRect>();
+            scroll.content = content;
+            scroll.viewport = viewport;
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 28f;
+            return scroll;
+        }
+
         private static TMP_Dropdown Dropdown(RectTransform parent, string name, float x, float y, float w, float h,
             string[] options)
         {
@@ -462,11 +575,13 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             var arrow = Tmp(bg, "Arrow", w - 26f, 0f, 16f, h, "v", 12f, Dim, FontStyles.Normal,
                 TextAlignmentOptions.Center, VerticalAlignmentOptions.Middle);
 
-            var template = DropdownTemplate(bg, w);
+            var template = DropdownTemplate(bg, w, out var itemLabel);
 
             var dropdown = bg.gameObject.AddComponent<TMP_Dropdown>();
             dropdown.targetGraphic = bgImage;
             dropdown.captionText = caption;
+            // 不指定 itemText 的话，每一项都会显示模板里预置的占位文本（以前是 "Option"）。
+            dropdown.itemText = itemLabel;
             dropdown.template = template;
             dropdown.navigation = new Navigation { mode = Navigation.Mode.None };
             dropdown.ClearOptions();
@@ -474,7 +589,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             return dropdown;
         }
 
-        private static RectTransform DropdownTemplate(RectTransform parent, float width)
+        private static RectTransform DropdownTemplate(RectTransform parent, float width, out TMP_Text itemLabel)
         {
             var root = Panel(parent, "Template", 0f, 0f, width, 220f, CardBg, _round);
             Outline(root.gameObject, CardLine);
@@ -524,13 +639,13 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             item.sizeDelta = new Vector2(0f, 32f);
             item.GetComponent<Image>().color = new Color(0.15f, 0.18f, 0.23f, 1f);
 
-            var itemLabel = Tmp(item, "Item Label", 12f, 0f, width - 32f, 32f, "Option", 14f, Text,
+            itemLabel = Tmp(item, "Item Label", 12f, 0f, width - 32f, 32f, string.Empty, 14f, Text,
                 FontStyles.Normal, TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
-            var itemRt = itemLabel.rectTransform;
-            itemRt.anchorMin = Vector2.zero;
-            itemRt.anchorMax = Vector2.one;
-            itemRt.offsetMin = new Vector2(12f, 0f);
-            itemRt.offsetMax = new Vector2(-8f, 0f);
+            var labelRt = itemLabel.rectTransform;
+            labelRt.anchorMin = Vector2.zero;
+            labelRt.anchorMax = Vector2.one;
+            labelRt.offsetMin = new Vector2(12f, 0f);
+            labelRt.offsetMax = new Vector2(-8f, 0f);
 
             var itemToggle = item.gameObject.AddComponent<Toggle>();
 

@@ -28,6 +28,7 @@ namespace DreemurrStudio.SerialPortSystem
     {
         private const string DefaultConfigFolder = "Configs/ComConfigs";
         private const string DefaultPortPattern = "COM[2-9]";
+        private const string FallbackConfigName = "SerialPortDevice";
 
         [Header("连接参数")]
         [Tooltip("串口参数：端口名、波特率、数据位、校验位、停止位、流控与超时。端口名填 COM7 这样的名字。")]
@@ -48,7 +49,7 @@ namespace DreemurrStudio.SerialPortSystem
         [Tooltip("勾选后，OnEnable 时先读取 StreamingAssets/Configs/ComConfigs 下的配置文件；文件存在时以文件里的参数为准。\n换机器、串口号变了，只要改 JSON 即可，不必重新打包。")]
         [SerializeField] private bool loadConfigOnEnable = true;
 
-        [Tooltip("配置文件名（不含路径与扩展名）。留空则使用「端口名.json」。")]
+        [Tooltip("配置文件名（不含路径与 .json 扩展名）。\n留空 = 用本 GameObject 的名字，跟着物体改名走，换端口号不会读错配置。\n填了就固定用这个名字。")]
         [SerializeField] private string configFileName = "";
 
         [Header("运行行为")]
@@ -62,7 +63,7 @@ namespace DreemurrStudio.SerialPortSystem
         [SerializeField] private int queueCapacity = 4096;
 
         [Header("事件规则")]
-        [Tooltip("帧内容以 key 开头时，派发名为 name 的事件。可以用十六进制（A0 01）或文本（PING）作为 key。")]
+        [Tooltip("事件规则：先按「帧前缀 / 逐字节掩码 / 任意帧」筛选，再可选地从帧里取某个字节作为取值。\n短事件码（A0、A1）用帧前缀；带包头和校验码的设备用掩码或前缀 + 取值偏移。")]
         [SerializeField] private List<SerialEventRule> eventRules = new List<SerialEventRule>();
 
         [Header("日志")]
@@ -84,6 +85,9 @@ namespace DreemurrStudio.SerialPortSystem
 
         [Tooltip("(事件名, 文本内容)，按 Settings 里的 Encoding 解码。")]
         [SerializeField] private UnityEvent<string, string> onFrameText = new UnityEvent<string, string>();
+
+        [Tooltip("(事件名, 取值标签, 整帧十六进制)。\n取值标签来自规则的映射表，例如「上」「下」；没有配取值时是空字符串。\n这是接业务逻辑最常用的一个事件。")]
+        [SerializeField] private UnityEvent<string, string, string> onEventValue = new UnityEvent<string, string, string>();
 
         [Tooltip("串口出错时触发，参数是错误描述，可以直接接到 UI 上提示玩家。")]
         [SerializeField] private UnityEvent<string> onLinkFault = new UnityEvent<string>();
@@ -108,13 +112,18 @@ namespace DreemurrStudio.SerialPortSystem
 
         public string NamePattern => namePattern;
 
+        /// <summary>配置文件名（不含扩展名）；留空表示跟随 GameObject 名字。</summary>
+        public string ConfigFileName => configFileName;
+
         /// <summary>配置文件在 StreamingAssets 下的完整路径。</summary>
         public string ConfigPath => ResolveConfigPath(null);
 
         /// <summary>收到任意一帧（在 Update 中触发，主线程）。</summary>
         public event Action<SerialFrame> FrameReceived;
-        /// <summary>命中事件规则。</summary>
+        /// <summary>命中事件规则（事件名, 帧）。</summary>
         public event Action<string, SerialFrame> EventReceived;
+        /// <summary>命中事件规则（事件名, 取值描述, 帧）。取值描述可能是映射标签、文本或数字。</summary>
+        public event Action<string, string, SerialFrame> EventFired;
 
         private void OnEnable()
         {
@@ -255,6 +264,31 @@ namespace DreemurrStudio.SerialPortSystem
 
         public void ClearQueue() => _link?.ClearQueue();
 
+        /// <summary>
+        /// 把一段合成的十六进制数据当成「刚收到的一帧」走完整的事件分发，不经过串口与拆包器。
+        /// 用于在编辑器里对着协议文档验证事件规则，以及在没有硬件时调试事件逻辑。
+        /// </summary>
+        public bool InjectFrameHex(string hex, out string error)
+        {
+            byte[] data;
+            if (!SerialConvert.TryHexToBytes(hex, out data, out error)) return false;
+            if (data.Length == 0)
+            {
+                error = "十六进制内容为空";
+                return false;
+            }
+
+            Dispatch(new SerialFrame(data, System.Diagnostics.Stopwatch.GetTimestamp(), 0L));
+            return true;
+        }
+
+        /// <summary>同上，直接给字节数组。</summary>
+        public void InjectFrame(byte[] data)
+        {
+            if (data == null || data.Length == 0) return;
+            Dispatch(new SerialFrame(data, System.Diagnostics.Stopwatch.GetTimestamp(), 0L));
+        }
+
         /// <summary>把当前参数存成 JSON（默认落在 StreamingAssets/Configs/ComConfigs）。</summary>
         public void SaveConfig(string fileName = null)
         {
@@ -319,13 +353,46 @@ namespace DreemurrStudio.SerialPortSystem
             if (!string.IsNullOrEmpty(pattern)) namePattern = pattern;
         }
 
+        /// <summary>
+        /// 配置文件路径。
+        /// 优先级：显式传入的 fileName &gt; Inspector 里的 Config File Name &gt; GameObject 名字。
+        /// 之所以默认用物体名而不是端口名：换一个端口号不该让整个配置读不到。
+        /// </summary>
         public string ResolveConfigPath(string fileName)
         {
-            var name = string.IsNullOrEmpty(fileName) ? configFileName : fileName;
+            var name = !string.IsNullOrWhiteSpace(fileName) ? fileName : configFileName;
+            if (string.IsNullOrWhiteSpace(name)) name = gameObject != null ? gameObject.name : null;
             if (string.IsNullOrWhiteSpace(name)) name = settings.portName;
-            if (string.IsNullOrWhiteSpace(name)) name = "SerialPortDevice";
+            if (string.IsNullOrWhiteSpace(name)) name = FallbackConfigName;
+            return BuildConfigPath(name);
+        }
+
+        private static string BuildConfigPath(string name)
+        {
+            name = SanitizeFileName(name);
             if (!name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) name += ".json";
-            return Path.Combine(Application.streamingAssetsPath, DefaultConfigFolder, name);
+            // Path.Combine 会把 "Configs/ComConfigs" 原样拼进去，显示出来是混用分隔符的路径，
+            // 统一成正斜杠便于阅读，也避免日志里看起来像 bug。
+            var directory = Path.Combine(Application.streamingAssetsPath, DefaultConfigFolder);
+            return Path.Combine(directory, name).Replace('\\', '/');
+        }
+
+        /// <summary>去掉文件名里不能用的字符，避免物体叫 "Device A" 或含冒号时写文件失败。</summary>
+        private static string SanitizeFileName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return FallbackConfigName;
+            var invalid = Path.GetInvalidFileNameChars();
+            var chars = name.ToCharArray();
+            var changed = false;
+            for (var i = 0; i < chars.Length; i++)
+            {
+                if (Array.IndexOf(invalid, chars[i]) < 0 && chars[i] != ':') continue;
+                chars[i] = '_';
+                changed = true;
+            }
+            var result = changed ? new string(chars) : name;
+            result = result.Trim();
+            return string.IsNullOrEmpty(result) ? FallbackConfigName : result;
         }
 
         private void OnFault(SerialLink link, SerialLinkFault fault)
@@ -350,13 +417,22 @@ namespace DreemurrStudio.SerialPortSystem
                 {
                     var rule = eventRules[i];
                     if (rule == null || !rule.IsValid) continue;
-                    if (!Matches(rule, frame)) continue;
+                    if (!SerialEventMatcher.TryMatch(rule, frame.Data, 0, frame.Length, out var match)) continue;
 
                     matched = true;
-                    if (logEvents) Debug.Log($"[SerialPort] 事件 {rule.name} <- {hex}");
-                    EventReceived?.Invoke(rule.name, frame);
-                    onFrameEvent?.Invoke(rule.name, rule.includePayload ? hex : string.Empty);
-                    onFrameText?.Invoke(rule.name, text);
+                    var value = match.DescribeValue();
+                    if (logEvents)
+                    {
+                        Debug.Log(string.IsNullOrEmpty(value)
+                            ? $"[SerialPort] 事件 {match.Name} <- {hex}"
+                            : $"[SerialPort] 事件 {match.Name} = {value} <- {hex}");
+                    }
+
+                    EventReceived?.Invoke(match.Name, frame);
+                    EventFired?.Invoke(match.Name, value, frame);
+                    onFrameEvent?.Invoke(match.Name, rule.includePayload ? hex : string.Empty);
+                    onFrameText?.Invoke(match.Name, rule.includePayload ? text : string.Empty);
+                    onEventValue?.Invoke(match.Name, value, rule.includePayload ? hex : string.Empty);
                 }
             }
 
@@ -367,33 +443,6 @@ namespace DreemurrStudio.SerialPortSystem
             }
         }
 
-        private bool Matches(SerialEventRule rule, SerialFrame frame)
-        {
-            if (rule.keyIsText)
-            {
-                var text = frame.ToText(settings.encoding);
-                return text.StartsWith(rule.key,
-                    rule.ignoreCase ? System.StringComparison.OrdinalIgnoreCase : System.StringComparison.Ordinal);
-            }
-
-            byte[] key;
-            try
-            {
-                key = SerialConvert.HexToBytes(rule.key);
-            }
-            catch (System.FormatException)
-            {
-                return false;
-            }
-
-            if (key.Length == 0 || key.Length > frame.Length) return false;
-            for (var i = 0; i < key.Length; i++)
-            {
-                if (frame.Data[i] != key[i]) return false;
-            }
-            return true;
-        }
-
         private void OnValidate()
         {
             maxFramesPerUpdate = Mathf.Clamp(maxFramesPerUpdate, 1, 65536);
@@ -401,7 +450,54 @@ namespace DreemurrStudio.SerialPortSystem
             if (settings == null) settings = new SerialPortSettings();
             if (frameConfig == null) frameConfig = new FrameConfig();
             if (string.IsNullOrEmpty(namePattern)) namePattern = DefaultPortPattern;
+
+#if UNITY_EDITOR
+            MigrateConfigIfRenamed();
+#endif
         }
+
+#if UNITY_EDITOR
+        private string _editorLastName;
+
+        /// <summary>
+        /// GameObject 改名时，把「按物体名解析出来的」配置文件同步改名。
+        /// 只跟着改名走：Inspector 里显式填了 Config File Name 的不动。
+        /// </summary>
+        private void MigrateConfigIfRenamed()
+        {
+            if (gameObject == null) return;
+            var current = gameObject.name;
+            if (string.IsNullOrEmpty(_editorLastName))
+            {
+                _editorLastName = current;
+                return;
+            }
+            if (string.Equals(_editorLastName, current, StringComparison.Ordinal)) return;
+
+            var previous = _editorLastName;
+            _editorLastName = current;
+
+            if (!string.IsNullOrEmpty(configFileName)) return;
+
+            var oldPath = BuildConfigPath(previous);
+            var newPath = BuildConfigPath(current);
+            if (string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase)) return;
+            if (!File.Exists(oldPath)) return;
+
+            try
+            {
+                var directory = Path.GetDirectoryName(newPath);
+                if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+                if (File.Exists(newPath)) File.Delete(newPath);
+                File.Move(oldPath, newPath);
+                Debug.Log($"[SerialPort] 物体改名，配置文件已同步改名：{oldPath} → {newPath}");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[SerialPort] 配置文件改名失败（{oldPath} → {newPath}）：{ex.Message}");
+            }
+        }
+#endif
 
         [Serializable]
         private sealed class DeviceConfigPayload

@@ -3,6 +3,32 @@
 > 此文件记录了该软件包所有重要的变更
 > 文件格式基于 [Keep a Changelog](http://keepachangelog.com/en/1.0.0/) 更新日志规范，且此项目版本号遵循 [语义化版本](http://semver.org/spec/v2.0.0.html) 规范
 
+## [6.0.2] - 2026-12-02
+
+### 新增
+
+- 事件系统重做：`SerialEventRule` 由「前缀匹配」扩展为「筛选 + 取值 + 映射」三段式。
+  - 筛选 `EventMatchMode`：`帧前缀` / `逐字节掩码`（掩码为 00 的字节不参与比较，适合固定包头 + 流水号的设备）/ `任意帧`。
+  - 取值 `EventValueMode`：不取值 / 单字节 / 2 字节整数 / 4 字节整数 / 文本；`valueOffset` 指定帧内偏移，`valueLittleEndian` 指定字节序，取值越界视为不命中。
+  - 映射 `SerialEventValueMap{ value, label, name }`：把原始数值翻译成业务标签，`name` 可覆盖规则名，因此同一帧可以拆成多条规则（例如摇杆帧同时取方向与幅度）。
+  - 新增 `SerialEventMatcher`（纯函数、可离线单测）与 `SerialEventMatch` 结果结构。
+  - `SerialPortDevice` 新增 `onEventValue(事件名, 取值标签, 整帧十六进制)` UnityEvent 与 `EventFired` C# 事件；新增 `InjectFrameHex` / `InjectFrame`，把合成帧直接喂给规则，用于无硬件时验证协议。
+- 新增 `HexBytesAttribute` 与 `HexBytesDrawer`：`byte[]` 字段在 Inspector 里按十六进制编辑（`AA 55`、`0D 0A`），用于 `FrameConfig.Delimiter` / `Header`。
+- 新增 `SerialEventRuleDrawer`：事件规则按「事件名 → 匹配方式 → 取值 → 映射」分组绘制，按模式隐藏无关字段，顶部显示一行摘要。
+- 新增 `Tests/EditMode/SerialEventMatcherTests.cs`（12 例）。
+
+### 更改
+
+- 配置文件命名改为**跟随 GameObject 名字**（优先级：方法参数 > `Config File Name` > 物体名），不再回退到端口名；物体改名时自动把旧配置文件重命名，显式填了 `Config File Name` 的不参与迁移。
+- `SerialPortDeviceEditor` 重排：串口配置只出现一次（连接区 + 开关区 + 拆包区 + 事件规则区），不再与默认字段列表重复。
+- 演示场景接收区改为真正的滚动视窗（`ScrollRect` + `RectMask2D` + `ContentSizeFitter`），日志格式统一为 `[时间戳] 收到 4B HEX数据:A0 01 4F 4B`，长消息自动换行不再挤掉后续行；日志只在新消息到来时自动滚到底，用户向上翻看历史时不会被拽回。
+- 演示场景「模拟远端设备」开关改为「事件功能调试」三个按钮（A0 短事件 / 方向 03 / 摇杆 03 / 05），场景预置对应的四条事件规则。
+- `TMP_Dropdown` 模板补上 `itemText` 绑定，选项不再统一显示为 `Option`。
+- `SerialPortDevice.BuildConfigPath` 输出统一为正斜杠路径。
+
+### 修复
+
+- `SerialEventMatcher.Matches` 对「任意帧」模式的空帧判定；文本取值遇到 `\0` 截断（原先 `TrimEnd('\0')` 只处理末尾）。
 ## [6.0.1] - 2026-11-30
 
 ### 新增

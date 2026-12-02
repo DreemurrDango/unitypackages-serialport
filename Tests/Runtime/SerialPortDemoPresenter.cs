@@ -10,13 +10,15 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
 {
     /// <summary>
     /// 串口演示场景的界面驱动，模仿串口调试助手的布局：
-    /// 左边选端口与参数、开关串口；中间是接收区（十六进制 / 文本、自动断帧、时间戳）；右边是发送区（十六进制、校验码、定时发送）。
+    /// 左边选端口与参数、开关串口；中间是接收区（十六进制 / 文本、自动断帧、时间戳、可滚动）；右边是发送区。
+    /// 事件调试区把合成帧直接喂给 SerialPortDevice 的规则匹配，不需要真实硬件就能验证事件。
     /// 场景由 Tests/Editor/SerialPortDemoSceneBuilder.cs 生成。
     /// </summary>
     public class SerialPortDemoPresenter : MonoBehaviour
     {
-        private const int MaxLogLines = 200;
-        private const int MaxSendLines = 4;
+        /// <summary>接收区最多保留的行数，超出后销毁最旧的一行，避免长时间运行把内存吃掉。</summary>
+        private const int MaxLogLines = 300;
+        private const int MaxEventLines = 6;
 
         [Header("设备")]
         [Tooltip("真正连接目标硬件的串口设备。")]
@@ -42,11 +44,21 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
         public TMP_Text hintText;
 
         [Header("接收区")]
-        public TMP_Text receiveText;
+        [Tooltip("接收区里的单行模板，运行时按行克隆；模板本身在场景里是隐藏的。")]
+        public TMP_Text logLineTemplate;
+        [Tooltip("滚动视窗的内容节点，新的日志行会挂到这里。")]
+        public RectTransform logContent;
+        public ScrollRect logScroll;
         public TMP_Text receiveCounterText;
         public Toggle hexViewToggle;
         public Toggle timestampToggle;
         public TMP_InputField breakInput;
+
+        [Header("事件调试")]
+        public Button eventShortButton;
+        public Button eventDirectionButton;
+        public Button eventJoystickButton;
+        public TMP_Text eventLogText;
 
         [Header("发送区")]
         public TMP_InputField sendInput;
@@ -61,13 +73,17 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
         public Button sendButton;
         public Button clearButton;
         public Button resetCountersButton;
-        public Button simPushButton;
-        public Button simToggleButton;
 
-        private readonly StringBuilder _log = new StringBuilder();
-        private readonly List<string> _lines = new List<string>();
+        private static readonly Color ReceivedColor = new Color(0.30f, 0.88f, 0.76f);
+        private static readonly Color SentColor = new Color(0.45f, 0.72f, 1f);
+        private static readonly Color WarnColor = new Color(1f, 0.71f, 0.28f);
+        private static readonly Color ErrorColor = new Color(1f, 0.45f, 0.45f);
+
+        private readonly List<TMP_Text> _lines = new List<TMP_Text>();
+        private readonly List<string> _eventLines = new List<string>();
         private float _nextRefresh;
         private float _nextAutoSend;
+        private bool _scrollPending;
         private int _sentCount;
         private int _receivedCount;
         private long _sentBytes;
@@ -82,8 +98,10 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             if (sendButton != null) sendButton.onClick.AddListener(SendOnce);
             if (clearButton != null) clearButton.onClick.AddListener(ClearLog);
             if (resetCountersButton != null) resetCountersButton.onClick.AddListener(ResetCounters);
-            if (simPushButton != null) simPushButton.onClick.AddListener(PushSampleFrame);
-            if (simToggleButton != null) simToggleButton.onClick.AddListener(ToggleSimulator);
+
+            if (eventShortButton != null) eventShortButton.onClick.AddListener(() => InjectEvent("A0"));
+            if (eventDirectionButton != null) eventDirectionButton.onClick.AddListener(() => InjectEvent("01 02 00 03 AA FF"));
+            if (eventJoystickButton != null) eventJoystickButton.onClick.AddListener(() => InjectEvent("01 04 00 03 00 05 AA FF"));
 
             if (sendInput != null) sendInput.onSubmit.AddListener(_ => SendOnce());
             if (portDropdown != null) portDropdown.onValueChanged.AddListener(_ => ApplyPortSettings());
@@ -93,12 +111,20 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
 
         private void OnEnable()
         {
-            if (device != null) device.FrameReceived += OnFrame;
+            if (device != null)
+            {
+                device.FrameReceived += OnFrame;
+                device.EventFired += OnEvent;
+            }
         }
 
         private void OnDisable()
         {
-            if (device != null) device.FrameReceived -= OnFrame;
+            if (device != null)
+            {
+                device.FrameReceived -= OnFrame;
+                device.EventFired -= OnEvent;
+            }
         }
 
         private void Start()
@@ -106,6 +132,22 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             RefreshPortChoices();
             SyncControlsFromSettings();
             Refresh(true);
+        }
+
+        private void LateUpdate()
+        {
+            if (!_scrollPending || logScroll == null) return;
+            _scrollPending = false;
+            // 先把布局算完再滚，否则新行还没占到高度，滚到底会差一行。
+            Canvas.ForceUpdateCanvases();
+            // 用户往上翻着看历史时不要把他拽回底部。
+            logScroll.verticalNormalizedPosition = 0f;
+        }
+
+        /// <summary>视窗是否已经滚到底部（用户默认停在底部，新行才自动跟随）。</summary>
+        private bool IsLogAtBottom()
+        {
+            return logScroll == null || logScroll.verticalNormalizedPosition <= 0.02f;
         }
 
         /// <summary>把设备上的参数回填到界面控件，避免界面显示与真实配置不一致。</summary>
@@ -205,45 +247,6 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
 
         // ------------------------------------------------------------ 收发
 
-        /// <summary>启动 / 关闭模拟远端设备。</summary>
-        public void ToggleSimulator()
-        {
-            if (simulator == null)
-            {
-                Push("场景里没有挂 RemoteDeviceSimulator", new Color(1f, 0.71f, 0.28f));
-                return;
-            }
-
-            if (simulator.IsOpen)
-            {
-                simulator.Close();
-                Push("模拟设备 " + simulator.portName + " 已关闭", new Color(1f, 0.71f, 0.28f));
-            }
-            else
-            {
-                simulator.Open();
-                Push(simulator.IsOpen
-                        ? "模拟设备 " + simulator.portName + " 已上线"
-                        : "模拟设备 " + simulator.portName + " 打不开（端口可能被占用）",
-                    simulator.IsOpen ? new Color(0.30f, 0.88f, 0.76f) : new Color(1f, 0.45f, 0.45f));
-            }
-
-            Refresh(true);
-        }
-
-        /// <summary>让模拟设备主动发一帧，用来验证「只收不发」的链路。</summary>
-        public void PushSampleFrame()
-        {
-            if (simulator == null || !simulator.IsOpen)
-            {
-                Push("先启动模拟设备再让它发帧", new Color(1f, 0.71f, 0.28f));
-                return;
-            }
-
-            simulator.PushSampleReport();
-            Push("模拟设备主动发帧：" + simulator.LastReply, new Color(0.45f, 0.72f, 1f));
-        }
-
         private void TogglePort()
         {
             if (device == null) return;
@@ -253,7 +256,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             if (device.IsOpen)
             {
                 device.Close();
-                Push("关闭 " + device.Settings.portName, new Color(1f, 0.71f, 0.28f));
+                AddLine("关闭 " + device.Settings.portName, WarnColor);
             }
             else
             {
@@ -261,12 +264,12 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
                 device.Rebuild();
                 if (device.Open())
                 {
-                    Push("打开 " + device.Settings.FormatDescription(), new Color(0.30f, 0.88f, 0.76f));
+                    AddLine("打开 " + device.Settings.FormatDescription(), ReceivedColor);
                 }
                 else
                 {
-                    Push("打开 " + device.Settings.portName + " 失败：" +
-                         (device.Link != null ? device.Link.LastError : "未知错误"), new Color(1f, 0.45f, 0.45f));
+                    AddLine("打开 " + device.Settings.portName + " 失败：" +
+                            (device.Link != null ? device.Link.LastError : "未知错误"), ErrorColor);
                 }
             }
 
@@ -277,29 +280,30 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
         {
             if (device == null)
             {
-                Push("没有绑定串口设备", new Color(1f, 0.45f, 0.45f));
+                AddLine("没有绑定串口设备", ErrorColor);
                 return;
             }
 
             if (!device.IsOpen)
             {
-                Push("串口未打开，点左侧「打开串口」后再发", new Color(1f, 0.71f, 0.28f));
+                AddLine("串口未打开，点左侧「打开串口」后再发", WarnColor);
                 return;
             }
 
             byte[] payload;
+            var hexMode = sendHexToggle == null || sendHexToggle.isOn;
             try
             {
                 payload = BuildPayload(out var error);
                 if (error != null)
                 {
-                    Push(error, new Color(1f, 0.45f, 0.45f));
+                    AddLine(error, ErrorColor);
                     return;
                 }
             }
             catch (FormatException ex)
             {
-                Push(ex.Message, new Color(1f, 0.45f, 0.45f));
+                AddLine(ex.Message, ErrorColor);
                 return;
             }
 
@@ -313,14 +317,18 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             }
             catch (Exception ex)
             {
-                Push("发送失败：" + ex.Message, new Color(1f, 0.45f, 0.45f));
+                AddLine("发送失败：" + ex.Message, ErrorColor);
                 return;
             }
 
             var full = Checksums.Append(payload, kind, device.FrameConfig.checksumLittleEndian);
             _sentCount++;
             _sentBytes += full.Length;
-            Push("发 " + full.Length + "B  " + SerialConvert.BytesToHex(full), new Color(0.45f, 0.72f, 1f));
+
+            var body = hexMode
+                ? SerialConvert.BytesToHex(full)
+                : Encoding.UTF8.GetString(full).Replace("\r", "\\r").Replace("\n", "\\n");
+            AddLine(FormatLine(false, full.Length, hexMode ? "HEX" : "UTF-8", body), SentColor);
         }
 
         private byte[] BuildPayload(out string error)
@@ -357,13 +365,57 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
                 ? SerialConvert.BytesToHex(frame.Data)
                 : Encoding.UTF8.GetString(frame.Data).Replace("\r", "\\r").Replace("\n", "\\n");
 
-            var stamp = string.Empty;
+            AddLine(FormatLine(true, frame.Length, hexMode ? "HEX" : "UTF-8", body), ReceivedColor);
+        }
+
+        /// <summary>统一日志格式：[时间戳] 收到/发送 12B HEX数据:A0 FF …</summary>
+        private string FormatLine(bool received, int length, string kind, string body)
+        {
+            var builder = new StringBuilder();
             if (timestampToggle != null && timestampToggle.isOn)
             {
-                stamp = "[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] ";
+                builder.Append('[').Append(DateTime.Now.ToString("HH:mm:ss.fff")).Append("] ");
+            }
+            builder.Append(received ? "收到 " : "发送 ");
+            builder.Append(length).Append("B ");
+            builder.Append(kind).Append("数据:");
+            builder.Append(body);
+            return builder.ToString();
+        }
+
+        // ------------------------------------------------------------ 事件调试
+
+        /// <summary>把一条合成帧直接喂给设备的规则匹配，不经过串口。</summary>
+        private void InjectEvent(string hex)
+        {
+            if (device == null)
+            {
+                AddEventLine("没有绑定串口设备", ErrorColor);
+                return;
             }
 
-            Push(stamp + "收 " + frame.Length + "B  " + body, new Color(0.30f, 0.88f, 0.76f));
+            if (!device.InjectFrameHex(hex, out var error))
+            {
+                AddEventLine("注入失败：" + error, ErrorColor);
+                return;
+            }
+
+            AddLine("注入合成帧 " + hex, new Color(0.66f, 0.72f, 0.85f));
+        }
+
+        private void OnEvent(string name, string value, SerialFrame frame)
+        {
+            var text = string.IsNullOrEmpty(value) ? name : name + " = " + value;
+            AddEventLine(text + "   <- " + frame.ToHex(), ReceivedColor);
+        }
+
+        private void AddEventLine(string text, Color color)
+        {
+            _eventLines.Add(text);
+            while (_eventLines.Count > MaxEventLines) _eventLines.RemoveAt(0);
+            if (eventLogText == null) return;
+            eventLogText.color = color;
+            eventLogText.text = string.Join("\n", _eventLines);
         }
 
         // ------------------------------------------------------------ 界面刷新
@@ -378,7 +430,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             if (statusText != null)
             {
                 statusText.text = open ? "● 已连接 " + settings.FormatDescription() : "○ 未连接";
-                statusText.color = open ? new Color(0.30f, 0.88f, 0.76f) : new Color(0.55f, 0.60f, 0.68f);
+                statusText.color = open ? ReceivedColor : new Color(0.55f, 0.60f, 0.68f);
             }
 
             if (configText != null)
@@ -399,7 +451,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
 
             if (receiveCounterText != null)
             {
-                receiveCounterText.text = "收 " + _receivedBytes + " B  ·  发 " + _sentBytes + " B";
+                receiveCounterText.text = "收 " + _receivedBytes + " B  ·  发 " + _sentBytes + " B  ·  共 " + _lines.Count + " 行";
             }
 
             if (simText != null && simulator != null)
@@ -407,7 +459,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
                 simText.text = simulator.IsOpen
                     ? "模拟设备 " + simulator.portName + " 在线 · 已回包 " + simulator.ReplyCount + " 次"
                     : "模拟设备 " + simulator.portName + " 未启动";
-                simText.color = simulator.IsOpen ? new Color(0.30f, 0.88f, 0.76f) : new Color(0.55f, 0.60f, 0.68f);
+                simText.color = simulator.IsOpen ? ReceivedColor : new Color(0.55f, 0.60f, 0.68f);
             }
 
             if (openButton != null)
@@ -424,11 +476,9 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             if (hintText != null)
             {
                 hintText.text = open
-                    ? "已连接。在右侧输入 A0 01 02 03 后回车或点「发送」，模拟设备会回 A0 01 4F 4B；把拆包模式改成「包头+长度」再发 AA 55 03 2A 01 02 可看到分帧。"
+                    ? "已连接。右侧输入 A0 01 02 03 后回车或点「发送」，模拟设备会回 A0 01 4F 4B。\n下半部分的事件调试可以直接验证规则，不需要硬件。"
                     : "1. 不确定串口号就勾选「自动匹配」；\n2. 点「打开串口」；\n3. 右侧输入要发的内容后回车。\n设备端接 COM7，模拟设备占 COM8。";
             }
-
-            if (immediate) RepaintLog();
         }
 
         private string BuildSendPreview()
@@ -451,9 +501,14 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
 
         private void ClearLog()
         {
+            for (var i = 0; i < _lines.Count; i++)
+            {
+                if (_lines[i] != null) Destroy(_lines[i].gameObject);
+            }
             _lines.Clear();
-            _log.Clear();
-            RepaintLog();
+            _eventLines.Clear();
+            if (eventLogText != null) eventLogText.text = string.Empty;
+            Refresh(true);
         }
 
         private void ResetCounters()
@@ -466,25 +521,27 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             Refresh(true);
         }
 
-        private void Push(string line, Color color)
+        /// <summary>追加一行日志：克隆模板行、放到最下面、超出上限就销毁最旧的一行。</summary>
+        private void AddLine(string text, Color color)
         {
+            if (logLineTemplate == null || logContent == null) return;
+
+            var followTail = IsLogAtBottom();
+            var line = Instantiate(logLineTemplate, logContent);
+            line.gameObject.SetActive(true);
+            line.text = text;
+            line.color = color;
+            line.rectTransform.SetAsLastSibling();
+
             _lines.Add(line);
-            while (_lines.Count > MaxLogLines) _lines.RemoveAt(0);
-            RepaintLog();
-        }
-
-        private void RepaintLog()
-        {
-            if (receiveText == null) return;
-
-            _log.Clear();
-            var start = Math.Max(0, _lines.Count - 30);
-            for (var i = start; i < _lines.Count; i++)
+            while (_lines.Count > MaxLogLines)
             {
-                _log.Append(_lines[i]);
-                if (i < _lines.Count - 1) _log.Append('\n');
+                var oldest = _lines[0];
+                _lines.RemoveAt(0);
+                if (oldest != null) Destroy(oldest.gameObject);
             }
-            receiveText.text = _log.ToString();
+
+            if (followTail) _scrollPending = true;
         }
 
         private static string DescribeMode(FrameConfig frame)
