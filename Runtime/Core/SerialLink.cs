@@ -259,12 +259,6 @@ namespace DreemurrStudio.SerialPortSystem.Core
             Send(SerialConvert.HexToBytes(hex));
         }
 
-        /// <summary>按当前 PayloadEncoding 发送文本。</summary>
-        public void SendText(string text)
-        {
-            Send(SerialConvert.FromText(text, Settings.encoding));
-        }
-
         /// <summary>发送「载荷 + 校验码」。</summary>
         public void Send(byte[] payload, ChecksumKind kind, bool littleEndian = true)
         {
@@ -290,6 +284,28 @@ namespace DreemurrStudio.SerialPortSystem.Core
         {
             lock (_sync) _frames.Clear();
         }
+
+        /// <summary>
+        /// 灌入一段字节，走和真实串口完全相同的路径（拆包 → 校验 → 入队）。
+        /// 用于「模拟接收」：不用打开端口也能验证拆包规则与事件表。
+        /// </summary>
+        public void Inject(byte[] data)
+        {
+            if (data == null || data.Length == 0) return;
+            if (_disposed) throw new ObjectDisposedException(nameof(SerialLink));
+
+            Statistics.AddBytesReceived(data.Length);
+            lock (_framerSync) _lastDataTicks = _clock.ElapsedTicks;
+            Consume(data, data.Length);
+        }
+
+        /// <summary>丢弃拆包缓存里尚未凑成整帧的字节（切换协议后清场用）。</summary>
+        public void DiscardPending()
+        {
+            lock (_framerSync) _framer.Reset();
+            _lastDataTicks = _clock.ElapsedTicks;
+        }
+
 
         /// <summary>替换拆包配置（会清空尚未凑整的残留字节与帧队列）。</summary>
         public void Reconfigure(FrameConfig frameConfig, IFrameValidator validator = null)
@@ -455,7 +471,11 @@ namespace DreemurrStudio.SerialPortSystem.Core
             }
         }
 
-        private void FlushPending()
+        /// <summary>
+        /// 把拆包缓存里的残留当成最后一帧吐出来，返回新增的帧数。
+        /// 关闭串口时会自动调用；模拟接收时也可以手动调用，验证「设备发完就停」的断帧效果。
+        /// </summary>
+        public int FlushPending()
         {
             var frames = new List<SerialFrame>(4);
             try
@@ -465,10 +485,11 @@ namespace DreemurrStudio.SerialPortSystem.Core
             catch (Exception ex)
             {
                 QueueFault("刷新残留数据失败", ex);
-                return;
+                return 0;
             }
 
-            if (frames.Count == 0) return;
+            _lastDataTicks = _clock.ElapsedTicks;
+            if (frames.Count == 0) return 0;
 
             lock (_sync)
             {
@@ -483,6 +504,8 @@ namespace DreemurrStudio.SerialPortSystem.Core
                     Statistics.AddFrameReceived();
                 }
             }
+
+            return frames.Count;
         }
 
         private void QueueFault(string message, Exception exception)

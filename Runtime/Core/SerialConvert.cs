@@ -93,52 +93,6 @@ namespace DreemurrStudio.SerialPortSystem.Core
             return sb.ToString();
         }
 
-        public static string ToText(byte[] data, int offset, int count, PayloadEncoding encoding)
-        {
-            if (data == null || count <= 0) return string.Empty;
-            switch (encoding)
-            {
-                case PayloadEncoding.Hex:
-                    return BytesToHex(data, offset, count);
-                case PayloadEncoding.Ascii:
-                {
-                    var chars = new char[count];
-                    for (var i = 0; i < count; i++)
-                    {
-                        var b = data[offset + i];
-                        chars[i] = b >= 0x20 && b < 0x7F ? (char)b : '?';
-                    }
-                    return new string(chars);
-                }
-                default:
-                    return Encoding.UTF8.GetString(data, offset, count);
-            }
-        }
-
-        public static byte[] FromText(string text, PayloadEncoding encoding)
-        {
-            if (string.IsNullOrEmpty(text)) return Array.Empty<byte>();
-            switch (encoding)
-            {
-                case PayloadEncoding.Hex:
-                    return HexToBytes(text);
-                case PayloadEncoding.Ascii:
-                {
-                    var bytes = new byte[text.Length];
-                    for (var i = 0; i < text.Length; i++)
-                    {
-                        var c = text[i];
-                        if (c > 0xFF)
-                            throw new FormatException($"字符 '{c}' 超出 ASCII 范围，无法用 ASCII 编码发送");
-                        bytes[i] = (byte)c;
-                    }
-                    return bytes;
-                }
-                default:
-                    return Encoding.UTF8.GetBytes(text);
-            }
-        }
-
         private static bool IsHexDigit(char c) =>
             (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 

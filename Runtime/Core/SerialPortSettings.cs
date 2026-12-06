@@ -30,17 +30,6 @@ namespace DreemurrStudio.SerialPortSystem.Core
         RequestToSendXOnXOff = 3
     }
 
-    /// <summary>文本载荷的编解码方式。</summary>
-    public enum PayloadEncoding
-    {
-        /// <summary>十六进制字符串，如 "A0 01 FF"。</summary>
-        Hex = 0,
-        /// <summary>ASCII 文本，非 ASCII 字节显示为 '?'。</summary>
-        Ascii = 1,
-        /// <summary>UTF-8 文本。</summary>
-        Utf8 = 2
-    }
-
     /// <summary>
     /// 串口连接参数。这里刻意不使用 System.IO.Ports 的枚举，
     /// 以便在不支持串口的平台（WebGL/Android 等）上依然能编译。
@@ -83,9 +72,6 @@ namespace DreemurrStudio.SerialPortSystem.Core
 
         [Tooltip("驱动层写入缓冲区字节数（256~1048576）。")]
         public int writeBufferSize = 2048;
-
-        [Tooltip("把帧转成文本时使用的编码：Hex 显示成 A0 01，Ascii/Utf8 按文本解码。")]
-        public PayloadEncoding encoding = PayloadEncoding.Utf8;
 
         /// <summary>在打开端口之前做一次完整校验，把非法配置挡在运行期之外。</summary>
         public bool Validate(out string error)

@@ -9,104 +9,156 @@ using UnityEngine.UI;
 namespace DreemurrStudio.SerialPortSystem.DEMO
 {
     /// <summary>
-    /// 串口演示场景的界面驱动，模仿串口调试助手的布局：
-    /// 左边选端口与参数、开关串口；中间是接收区（十六进制 / 文本、自动断帧、时间戳、可滚动）；右边是发送区。
-    /// 事件调试区把合成帧直接喂给 SerialPortDevice 的规则匹配，不需要真实硬件就能验证事件。
+    /// 串口演示场景的界面驱动。
+    ///
+    /// 场景的定位是「拿真实设备来对齐协议」：左边是 SerialPortDevice 的配置面板（和检查器功能重合，
+    /// 但不含配置文件路径这类固定项），中间是接收区，右边是发送区，右下角是不插硬件也能验证数据处理的模拟接收。
     /// 场景由 Tests/Editor/SerialPortDemoSceneBuilder.cs 生成。
     /// </summary>
     public class SerialPortDemoPresenter : MonoBehaviour
     {
-        /// <summary>接收区最多保留的行数，超出后销毁最旧的一行，避免长时间运行把内存吃掉。</summary>
-        private const int MaxLogLines = 300;
-        private const int MaxEventLines = 6;
+        /// <summary>日志最多保留多少行；超出后销毁最旧的一行。</summary>
+        private const int MaxLogLines = 400;
+
+        private enum LogKind { Connection = 0, Frame = 1, Event = 2, Error = 3 }
+
+        private readonly struct LogEntry
+        {
+            public readonly LogKind Kind;
+            public readonly string Text;
+
+            public LogEntry(LogKind kind, string text)
+            {
+                Kind = kind;
+                Text = text;
+            }
+        }
 
         [Header("设备")]
         [Tooltip("真正连接目标硬件的串口设备。")]
         public SerialPortDevice device;
 
-        [Tooltip("模拟远端设备：占用另一个串口（默认 COM8），收到数据后自动回包。")]
-        public RemoteDeviceSimulator simulator;
+        // ------------------------------------------------------------ 01 配置面板
 
-        [Header("端口参数")]
+        [Header("端口")]
         public TMP_Dropdown portDropdown;
+        public Button refreshPortsButton;
+        public Toggle autoNameToggle;
+        public TMP_InputField namePatternInput;
         public TMP_Dropdown baudDropdown;
         public TMP_Dropdown dataBitsDropdown;
         public TMP_Dropdown parityDropdown;
         public TMP_Dropdown stopBitsDropdown;
-        public Toggle autoNameToggle;
-        public TMP_InputField namePatternInput;
-
-        [Header("状态与统计")]
+        public Button openButton;
         public TMP_Text statusText;
-        public TMP_Text configText;
-        public TMP_Text statsText;
-        public TMP_Text simText;
-        public TMP_Text hintText;
+        public TMP_Text configPathText;
+
+        [Header("拆包")]
+        public TMP_Dropdown frameModeDropdown;
+        public TMP_InputField delimiterInput;
+        public TMP_InputField headerInput;
+        public TMP_InputField fixedLengthInput;
+        public TMP_Dropdown checksumDropdown;
+        public TMP_InputField idleFlushInput;
+
+        [Header("拆包行容器（按模式显示/隐藏）")]
+        public RectTransform delimiterRow;
+        public RectTransform headerRow;
+        public RectTransform fixedLengthRow;
+
+        [Header("事件表")]
+        public TMP_InputField eventStartInput;
+        public TMP_InputField eventLengthInput;
+        public TMP_Text eventRulesText;
+
+        [Header("配置存取")]
+        public Button saveConfigButton;
+        public Button loadConfigButton;
+
+        // ------------------------------------------------------------ 02 接收区
 
         [Header("接收区")]
-        [Tooltip("接收区里的单行模板，运行时按行克隆；模板本身在场景里是隐藏的。")]
         public TMP_Text logLineTemplate;
-        [Tooltip("滚动视窗的内容节点，新的日志行会挂到这里。")]
         public RectTransform logContent;
         public ScrollRect logScroll;
-        public TMP_Text receiveCounterText;
-        public Toggle hexViewToggle;
-        public Toggle timestampToggle;
-        public TMP_InputField breakInput;
+        public TMP_Text counterText;
+        public TMP_Text discardText;
+        public Button clearButton;
+        public Button resetCountersButton;
 
-        [Header("事件调试")]
-        public Button eventShortButton;
-        public Button eventDirectionButton;
-        public Button eventJoystickButton;
-        public TMP_Text eventLogText;
+        [Header("日志筛选")]
+        public Toggle filterConnection;
+        public Toggle filterFrames;
+        public Toggle filterEvents;
+        public Toggle filterErrors;
+
+        // ------------------------------------------------------------ 03 发送区
 
         [Header("发送区")]
         public TMP_InputField sendInput;
         public TMP_Dropdown sendChecksumDropdown;
-        public Toggle sendHexToggle;
+        public Button sendButton;
+        public TMP_Text sendPreviewText;
         public Toggle autoSendToggle;
         public TMP_InputField autoSendIntervalInput;
-        public TMP_Text sendPreviewText;
 
-        [Header("按钮")]
-        public Button openButton;
-        public Button sendButton;
-        public Button clearButton;
-        public Button resetCountersButton;
+        // ------------------------------------------------------------ 04 模拟接收
 
-        private static readonly Color ReceivedColor = new Color(0.30f, 0.88f, 0.76f);
-        private static readonly Color SentColor = new Color(0.45f, 0.72f, 1f);
-        private static readonly Color WarnColor = new Color(1f, 0.71f, 0.28f);
-        private static readonly Color ErrorColor = new Color(1f, 0.45f, 0.45f);
+        [Header("模拟接收")]
+        public TMP_InputField simulateInput;
+        public Button simulateButton;
+        public TMP_Text simulateHintText;
+        public Button regenerateSamplesButton;
+        public TMP_Text[] sampleTexts = new TMP_Text[3];
+        public Button[] sampleCopyButtons = new Button[3];
+        public Button[] sampleRegenButtons = new Button[3];
 
+        private readonly List<LogEntry> _entries = new List<LogEntry>(MaxLogLines);
         private readonly List<TMP_Text> _lines = new List<TMP_Text>();
-        private readonly List<string> _eventLines = new List<string>();
+        private readonly FrameSample[] _samples = new FrameSample[3];
+
+        private bool _suppressCallbacks;
+        private bool _simulateEdited;
+        private bool _followTail = true;
         private float _nextRefresh;
         private float _nextAutoSend;
-        private bool _scrollPending;
         private int _sentCount;
-        private int _receivedCount;
         private long _sentBytes;
-        private long _receivedBytes;
+        private string _lastSentHex = string.Empty;
 
-        /// <summary>模拟远端设备，Inspector 里可空。</summary>
-        public RemoteDeviceSimulator Simulator => simulator;
+        public SerialPortDevice Device => device;
+
+        // ------------------------------------------------------------ 生命周期
 
         private void Awake()
         {
-            if (openButton != null) openButton.onClick.AddListener(TogglePort);
+            BuildDropdownChoices();
+
+            if (openButton != null) openButton.onClick.AddListener(ToggleOpen);
+            if (refreshPortsButton != null) refreshPortsButton.onClick.AddListener(RefreshPortChoices);
+            if (saveConfigButton != null) saveConfigButton.onClick.AddListener(SaveConfig);
+            if (loadConfigButton != null) loadConfigButton.onClick.AddListener(LoadConfig);
             if (sendButton != null) sendButton.onClick.AddListener(SendOnce);
             if (clearButton != null) clearButton.onClick.AddListener(ClearLog);
             if (resetCountersButton != null) resetCountersButton.onClick.AddListener(ResetCounters);
+            if (simulateButton != null) simulateButton.onClick.AddListener(SimulateOnce);
+            if (simulateInput != null) simulateInput.onValueChanged.AddListener(_ => _simulateEdited = true);
+            if (regenerateSamplesButton != null) regenerateSamplesButton.onClick.AddListener(GenerateSamples);
 
-            if (eventShortButton != null) eventShortButton.onClick.AddListener(() => InjectEvent("A0"));
-            if (eventDirectionButton != null) eventDirectionButton.onClick.AddListener(() => InjectEvent("01 02 00 03 AA FF"));
-            if (eventJoystickButton != null) eventJoystickButton.onClick.AddListener(() => InjectEvent("01 04 00 03 00 05 AA FF"));
+            BindPortControls();
+            BindFrameControls();
 
-            if (sendInput != null) sendInput.onSubmit.AddListener(_ => SendOnce());
-            if (portDropdown != null) portDropdown.onValueChanged.AddListener(_ => ApplyPortSettings());
-            if (autoNameToggle != null) autoNameToggle.onValueChanged.AddListener(_ => ApplyPortSettings());
-            if (breakInput != null) breakInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
+            for (var i = 0; i < sampleCopyButtons.Length; i++)
+            {
+                var index = i;
+                if (sampleCopyButtons[i] != null) sampleCopyButtons[i].onClick.AddListener(() => CopySample(index));
+                if (sampleRegenButtons[i] != null) sampleRegenButtons[i].onClick.AddListener(() => RegenerateSample(index));
+            }
+
+            if (filterConnection != null) filterConnection.onValueChanged.AddListener(_ => RepaintLog());
+            if (filterFrames != null) filterFrames.onValueChanged.AddListener(_ => RepaintLog());
+            if (filterEvents != null) filterEvents.onValueChanged.AddListener(_ => RepaintLog());
+            if (filterErrors != null) filterErrors.onValueChanged.AddListener(_ => RepaintLog());
         }
 
         private void OnEnable()
@@ -116,462 +168,600 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
                 device.FrameReceived += OnFrame;
                 device.EventFired += OnEvent;
             }
+
+            SyncControlsFromDevice();
+            GenerateSamples();
         }
 
         private void OnDisable()
         {
-            if (device != null)
-            {
-                device.FrameReceived -= OnFrame;
-                device.EventFired -= OnEvent;
-            }
-        }
-
-        private void Start()
-        {
-            RefreshPortChoices();
-            SyncControlsFromSettings();
-            Refresh(true);
-        }
-
-        private void LateUpdate()
-        {
-            if (!_scrollPending || logScroll == null) return;
-            _scrollPending = false;
-            // 先把布局算完再滚，否则新行还没占到高度，滚到底会差一行。
-            Canvas.ForceUpdateCanvases();
-            // 用户往上翻着看历史时不要把他拽回底部。
-            logScroll.verticalNormalizedPosition = 0f;
-        }
-
-        /// <summary>视窗是否已经滚到底部（用户默认停在底部，新行才自动跟随）。</summary>
-        private bool IsLogAtBottom()
-        {
-            return logScroll == null || logScroll.verticalNormalizedPosition <= 0.02f;
-        }
-
-        /// <summary>把设备上的参数回填到界面控件，避免界面显示与真实配置不一致。</summary>
-        private void SyncControlsFromSettings()
-        {
             if (device == null) return;
-            var settings = device.Settings;
-
-            if (baudDropdown != null)
-            {
-                var idx = baudDropdown.options.FindIndex(o => o.text == settings.baudRate.ToString());
-                if (idx >= 0) baudDropdown.SetValueWithoutNotify(idx);
-            }
-            if (dataBitsDropdown != null)
-            {
-                var idx = dataBitsDropdown.options.FindIndex(o => o.text == settings.dataBits.ToString());
-                if (idx >= 0) dataBitsDropdown.SetValueWithoutNotify(idx);
-            }
-            if (parityDropdown != null) parityDropdown.SetValueWithoutNotify((int)settings.parity);
-            if (stopBitsDropdown != null) stopBitsDropdown.SetValueWithoutNotify((int)settings.stopBits);
-            if (breakInput != null) breakInput.SetTextWithoutNotify(device.FrameConfig.idleFlushMs.ToString());
-            if (autoNameToggle != null) autoNameToggle.SetIsOnWithoutNotify(device.NameMode == SerialPortNameMode.AutoByPattern);
-            if (namePatternInput != null && !string.IsNullOrEmpty(device.NamePattern)) namePatternInput.SetTextWithoutNotify(device.NamePattern);
-            if (sendChecksumDropdown != null) sendChecksumDropdown.SetValueWithoutNotify((int)device.FrameConfig.checksum);
+            device.FrameReceived -= OnFrame;
+            device.EventFired -= OnEvent;
         }
 
         private void Update()
         {
-            if (autoSendToggle != null && autoSendToggle.isOn && Time.unscaledTime >= _nextAutoSend)
-            {
-                var interval = Mathf.Max(0.05f, ParseFloat(autoSendIntervalInput, 1f));
-                _nextAutoSend = Time.unscaledTime + interval;
-                SendOnce();
-            }
-
+            if (Time.unscaledTime >= _nextAutoSend) AutoSendTick();
             if (Time.unscaledTime < _nextRefresh) return;
-            _nextRefresh = Time.unscaledTime + 0.1f;
-            Refresh(false);
+
+            _nextRefresh = Time.unscaledTime + 0.2f;
+            RefreshStatus();
         }
 
-        // ------------------------------------------------------------ 端口
+        // ------------------------------------------------------------ 控件初始化
 
-        public void RefreshPortChoices()
+        private void BuildDropdownChoices()
         {
-            if (portDropdown == null) return;
-
-            var ports = SerialPortRegistry.GetPortNames();
-            var options = new List<string>(ports);
-            if (options.Count == 0) options.Add("（未枚举到串口）");
-
-            var current = device != null ? device.Settings.portName : string.Empty;
-            portDropdown.ClearOptions();
-            portDropdown.AddOptions(options);
-
-            var index = options.IndexOf(current);
-            portDropdown.SetValueWithoutNotify(index >= 0 ? index : 0);
+            SetChoices(baudDropdown, new[] { "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200", "230400", "460800" });
+            SetChoices(dataBitsDropdown, new[] { "5", "6", "7", "8" });
+            SetChoices(parityDropdown, new[] { "无 (None)", "奇 (Odd)", "偶 (Even)", "标记 (Mark)", "空格 (Space)" });
+            SetChoices(stopBitsDropdown, new[] { "1", "1.5", "2" });
+            SetChoices(frameModeDropdown, new[] { "原始", "分隔符", "固定长度", "包头 + 长度" });
+            SetChoices(checksumDropdown, new[] { "无", "CRC16-MODBUS", "XOR8", "SUM8", "SUM16" });
+            SetChoices(sendChecksumDropdown, new[] { "无", "CRC16-MODBUS", "XOR8", "SUM8", "SUM16" });
         }
 
-        private void ApplyPortSettings()
+        private static void SetChoices(TMP_Dropdown dropdown, string[] options)
         {
-            if (device == null) return;
-
-            var settings = device.Settings;
-
-            if (autoNameToggle != null && autoNameToggle.isOn)
-            {
-                device.SetPortNameMode(SerialPortNameMode.AutoByPattern,
-                    namePatternInput != null && !string.IsNullOrEmpty(namePatternInput.text)
-                        ? namePatternInput.text
-                        : "COM[2-9]");
-            }
-            else
-            {
-                if (portDropdown != null && portDropdown.options.Count > 0)
-                {
-                    var picked = portDropdown.options[portDropdown.value].text;
-                    if (!picked.StartsWith("（", StringComparison.Ordinal)) settings.portName = picked;
-                }
-                device.SetPortNameMode(SerialPortNameMode.Fixed, null);
-            }
-
-            if (baudDropdown != null) settings.baudRate = ParseInt(baudDropdown, 9600);
-            if (dataBitsDropdown != null) settings.dataBits = ParseInt(dataBitsDropdown, 8);
-            if (parityDropdown != null) settings.parity = (SerialParity)Mathf.Clamp(parityDropdown.value, 0, 4);
-            if (stopBitsDropdown != null) settings.stopBits = (SerialStopBits)Mathf.Clamp(stopBitsDropdown.value, 0, 2);
+            if (dropdown == null) return;
+            dropdown.ClearOptions();
+            dropdown.AddOptions(new List<string>(options));
         }
 
-        /// <summary>把界面上「自动断帧」的毫秒数写回拆包配置，0 表示关闭。</summary>
-        private void ApplyFrameSettings()
+        private void BindPortControls()
         {
-            if (device == null) return;
-            var ms = Mathf.Clamp(ParseInt(breakInput, 6000), 0, 600000);
-            if (device.FrameConfig.idleFlushMs == ms) return;
-            device.FrameConfig.idleFlushMs = ms;
-            device.Rebuild();
+            if (baudDropdown != null) baudDropdown.onValueChanged.AddListener(_ => ApplyPortSettings());
+            if (dataBitsDropdown != null) dataBitsDropdown.onValueChanged.AddListener(_ => ApplyPortSettings());
+            if (parityDropdown != null) parityDropdown.onValueChanged.AddListener(_ => ApplyPortSettings());
+            if (stopBitsDropdown != null) stopBitsDropdown.onValueChanged.AddListener(_ => ApplyPortSettings());
+            if (portDropdown != null) portDropdown.onValueChanged.AddListener(_ => ApplyPortSettings());
+            if (autoNameToggle != null) autoNameToggle.onValueChanged.AddListener(_ => ApplyPortSettings());
+            if (namePatternInput != null) namePatternInput.onEndEdit.AddListener(_ => ApplyPortSettings());
         }
 
-        // ------------------------------------------------------------ 收发
+        private void BindFrameControls()
+        {
+            if (frameModeDropdown != null) frameModeDropdown.onValueChanged.AddListener(_ => ApplyFrameSettings());
+            if (checksumDropdown != null) checksumDropdown.onValueChanged.AddListener(_ => ApplyFrameSettings());
+            if (delimiterInput != null) delimiterInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
+            if (headerInput != null) headerInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
+            if (fixedLengthInput != null) fixedLengthInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
+            if (idleFlushInput != null) idleFlushInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
+            if (eventStartInput != null) eventStartInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
+            if (eventLengthInput != null) eventLengthInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
+        }
 
-        private void TogglePort()
+        // ------------------------------------------------------------ 配置同步
+
+        private void SyncControlsFromDevice()
         {
             if (device == null) return;
 
-            ApplyFrameSettings();
-
-            if (device.IsOpen)
-            {
-                device.Close();
-                AddLine("关闭 " + device.Settings.portName, WarnColor);
-            }
-            else
-            {
-                ApplyPortSettings();
-                device.Rebuild();
-                if (device.Open())
-                {
-                    AddLine("打开 " + device.Settings.FormatDescription(), ReceivedColor);
-                }
-                else
-                {
-                    AddLine("打开 " + device.Settings.portName + " 失败：" +
-                            (device.Link != null ? device.Link.LastError : "未知错误"), ErrorColor);
-                }
-            }
-
-            Refresh(true);
-        }
-
-        private void SendOnce()
-        {
-            if (device == null)
-            {
-                AddLine("没有绑定串口设备", ErrorColor);
-                return;
-            }
-
-            if (!device.IsOpen)
-            {
-                AddLine("串口未打开，点左侧「打开串口」后再发", WarnColor);
-                return;
-            }
-
-            byte[] payload;
-            var hexMode = sendHexToggle == null || sendHexToggle.isOn;
+            _suppressCallbacks = true;
             try
             {
-                payload = BuildPayload(out var error);
-                if (error != null)
-                {
-                    AddLine(error, ErrorColor);
-                    return;
-                }
+                var settings = device.Settings;
+                RefreshPortChoices();
+                if (portDropdown != null) portDropdown.SetValueWithoutNotify(IndexOf(portDropdown.options, settings.portName));
+                if (baudDropdown != null) baudDropdown.SetValueWithoutNotify(IndexOf(baudDropdown.options, settings.baudRate.ToString()));
+                if (dataBitsDropdown != null) dataBitsDropdown.SetValueWithoutNotify(Mathf.Clamp(settings.dataBits - 5, 0, 3));
+                if (parityDropdown != null) parityDropdown.SetValueWithoutNotify((int)settings.parity);
+                if (stopBitsDropdown != null) stopBitsDropdown.SetValueWithoutNotify((int)settings.stopBits);
+                if (autoNameToggle != null) autoNameToggle.SetIsOnWithoutNotify(device.NameMode == SerialPortNameMode.AutoByPattern);
+                if (namePatternInput != null) namePatternInput.SetTextWithoutNotify(device.NamePattern ?? string.Empty);
+
+                var frame = device.FrameConfig;
+                if (frameModeDropdown != null) frameModeDropdown.SetValueWithoutNotify((int)frame.mode);
+                if (delimiterInput != null) delimiterInput.SetTextWithoutNotify(SerialConvert.BytesToHex(frame.delimiter, 0, frame.delimiter != null ? frame.delimiter.Length : 0));
+                if (headerInput != null) headerInput.SetTextWithoutNotify(SerialConvert.BytesToHex(frame.header, 0, frame.header != null ? frame.header.Length : 0));
+                if (fixedLengthInput != null) fixedLengthInput.SetTextWithoutNotify(frame.fixedLength.ToString());
+                if (checksumDropdown != null) checksumDropdown.SetValueWithoutNotify((int)frame.checksum);
+                if (idleFlushInput != null) idleFlushInput.SetTextWithoutNotify(frame.idleFlushMs.ToString());
+
+                var table = device.EventTable;
+                if (eventStartInput != null) eventStartInput.SetTextWithoutNotify(table.startIndex.ToString());
+                if (eventLengthInput != null) eventLengthInput.SetTextWithoutNotify(table.codeLength.ToString());
+                RefreshEventRulesText();
+                UpdateFrameFieldVisibility();
             }
-            catch (FormatException ex)
+            finally
             {
-                AddLine(ex.Message, ErrorColor);
+                _suppressCallbacks = false;
+            }
+
+            RefreshStatus();
+        }
+
+        private void RefreshEventRulesText()
+        {
+            if (eventRulesText == null) return;
+            if (device == null || device.EventTable == null)
+            {
+                eventRulesText.text = "（未配置事件表）";
                 return;
             }
 
-            var kind = sendChecksumDropdown != null
-                ? (ChecksumKind)Mathf.Clamp(sendChecksumDropdown.value, 0, 4)
-                : ChecksumKind.None;
-
-            try
-            {
-                device.SendWithChecksum(payload, kind);
-            }
-            catch (Exception ex)
-            {
-                AddLine("发送失败：" + ex.Message, ErrorColor);
-                return;
-            }
-
-            var full = Checksums.Append(payload, kind, device.FrameConfig.checksumLittleEndian);
-            _sentCount++;
-            _sentBytes += full.Length;
-
-            var body = hexMode
-                ? SerialConvert.BytesToHex(full)
-                : Encoding.UTF8.GetString(full).Replace("\r", "\\r").Replace("\n", "\\n");
-            AddLine(FormatLine(false, full.Length, hexMode ? "HEX" : "UTF-8", body), SentColor);
-        }
-
-        private byte[] BuildPayload(out string error)
-        {
-            error = null;
-            var text = sendInput != null ? sendInput.text : string.Empty;
-            if (string.IsNullOrEmpty(text))
-            {
-                error = "发送内容为空";
-                return Array.Empty<byte>();
-            }
-
-            var hex = sendHexToggle == null || sendHexToggle.isOn;
-            if (hex)
-            {
-                if (!SerialConvert.TryHexToBytes(text, out var bytes, out var hexError))
-                {
-                    error = "十六进制格式有误：" + hexError;
-                    return Array.Empty<byte>();
-                }
-                return bytes;
-            }
-
-            return Encoding.UTF8.GetBytes(text);
-        }
-
-        private void OnFrame(SerialFrame frame)
-        {
-            _receivedCount++;
-            _receivedBytes += frame.Length;
-
-            var hexMode = hexViewToggle == null || hexViewToggle.isOn;
-            var body = hexMode
-                ? SerialConvert.BytesToHex(frame.Data)
-                : Encoding.UTF8.GetString(frame.Data).Replace("\r", "\\r").Replace("\n", "\\n");
-
-            AddLine(FormatLine(true, frame.Length, hexMode ? "HEX" : "UTF-8", body), ReceivedColor);
-        }
-
-        /// <summary>统一日志格式：[时间戳] 收到/发送 12B HEX数据:A0 FF …</summary>
-        private string FormatLine(bool received, int length, string kind, string body)
-        {
+            var table = device.EventTable;
             var builder = new StringBuilder();
-            if (timestampToggle != null && timestampToggle.isOn)
+            builder.Append("窗口 ").Append(table.startIndex >= 0 ? "第 " + table.startIndex + " 位" : "倒数第 " + -table.startIndex + " 位")
+                .Append(" · ").Append(table.codeLength).Append(" 字节\n");
+            if (table.rules == null || table.rules.Count == 0)
             {
-                builder.Append('[').Append(DateTime.Now.ToString("HH:mm:ss.fff")).Append("] ");
+                builder.Append("还没有事件。在 SerialPortDevice 的检查器里添加。");
             }
-            builder.Append(received ? "收到 " : "发送 ");
-            builder.Append(length).Append("B ");
-            builder.Append(kind).Append("数据:");
-            builder.Append(body);
-            return builder.ToString();
-        }
-
-        // ------------------------------------------------------------ 事件调试
-
-        /// <summary>把一条合成帧直接喂给设备的规则匹配，不经过串口。</summary>
-        private void InjectEvent(string hex)
-        {
-            if (device == null)
+            else
             {
-                AddEventLine("没有绑定串口设备", ErrorColor);
-                return;
+                for (var i = 0; i < table.rules.Count; i++)
+                {
+                    var rule = table.rules[i];
+                    if (rule == null) continue;
+                    builder.Append(rule.name).Append("  <-  ").Append(rule.NormalizedCode).Append('\n');
+                }
             }
-
-            if (!device.InjectFrameHex(hex, out var error))
-            {
-                AddEventLine("注入失败：" + error, ErrorColor);
-                return;
-            }
-
-            AddLine("注入合成帧 " + hex, new Color(0.66f, 0.72f, 0.85f));
+            eventRulesText.text = builder.ToString().TrimEnd('\n');
         }
 
-        private void OnEvent(string name, string value, SerialFrame frame)
-        {
-            var text = string.IsNullOrEmpty(value) ? name : name + " = " + value;
-            AddEventLine(text + "   <- " + frame.ToHex(), ReceivedColor);
-        }
-
-        private void AddEventLine(string text, Color color)
-        {
-            _eventLines.Add(text);
-            while (_eventLines.Count > MaxEventLines) _eventLines.RemoveAt(0);
-            if (eventLogText == null) return;
-            eventLogText.color = color;
-            eventLogText.text = string.Join("\n", _eventLines);
-        }
-
-        // ------------------------------------------------------------ 界面刷新
-
-        private void Refresh(bool immediate)
+        private void RefreshStatus()
         {
             if (device == null) return;
 
-            var settings = device.Settings;
             var open = device.IsOpen;
+            var settings = device.Settings;
 
             if (statusText != null)
             {
-                statusText.text = open ? "● 已连接 " + settings.FormatDescription() : "○ 未连接";
-                statusText.color = open ? ReceivedColor : new Color(0.55f, 0.60f, 0.68f);
-            }
-
-            if (configText != null)
-            {
-                var frame = device.FrameConfig;
-                configText.text = "拆包 " + DescribeMode(frame) + " · 校验 " + frame.checksum +
-                                  " · 断帧 " + (frame.idleFlushMs > 0 ? frame.idleFlushMs + " ms" : "关闭");
-            }
-
-            if (statsText != null)
-            {
-                var s = device.Statistics;
-                statsText.text = "接收  " + _receivedBytes + " B / " + _receivedCount + " 帧\n" +
-                                 "发送  " + _sentBytes + " B / " + _sentCount + " 次\n" +
-                                 "丢弃  " + (s != null ? s.DiscardedBytes : 0) + " B · 校验失败 " +
-                                 (s != null ? s.ChecksumFailures : 0) + " · 故障 " + (s != null ? s.Faults : 0);
-            }
-
-            if (receiveCounterText != null)
-            {
-                receiveCounterText.text = "收 " + _receivedBytes + " B  ·  发 " + _sentBytes + " B  ·  共 " + _lines.Count + " 行";
-            }
-
-            if (simText != null && simulator != null)
-            {
-                simText.text = simulator.IsOpen
-                    ? "模拟设备 " + simulator.portName + " 在线 · 已回包 " + simulator.ReplyCount + " 次"
-                    : "模拟设备 " + simulator.portName + " 未启动";
-                simText.color = simulator.IsOpen ? ReceivedColor : new Color(0.55f, 0.60f, 0.68f);
+                statusText.text = open
+                    ? "已连接 " + settings.FormatDescription()
+                    : "未连接 · " + settings.portName;
+                statusText.color = open ? new Color(0.30f, 0.88f, 0.76f) : new Color(0.60f, 0.65f, 0.73f);
             }
 
             if (openButton != null)
             {
                 var label = openButton.GetComponentInChildren<TMP_Text>();
                 if (label != null) label.text = open ? "关闭串口" : "打开串口";
+                var image = openButton.targetGraphic as Image;
+                if (image != null) image.color = open ? new Color(0.98f, 0.66f, 0.36f) : new Color(0.30f, 0.88f, 0.76f);
             }
 
-            if (sendPreviewText != null)
+            if (configPathText != null) configPathText.text = device.ConfigPath;
+
+            // 串口打开时端口参数不可调：改了也不会生效，反而让人误以为生效了。
+            SetPortControlsInteractable(!open);
+
+            var stats = device.Statistics;
+            if (counterText != null)
             {
-                sendPreviewText.text = BuildSendPreview();
+                counterText.text = stats == null
+                    ? "收 0 B · 发 0 B"
+                    : "收 " + stats.BytesReceived + " B / " + stats.FramesReceived + " 帧   ·   发 " + stats.BytesSent + " B / " + _sentCount + " 次";
             }
 
-            if (hintText != null)
+            if (discardText != null)
             {
-                hintText.text = open
-                    ? "已连接。右侧输入 A0 01 02 03 后回车或点「发送」，模拟设备会回 A0 01 4F 4B。\n下半部分的事件调试可以直接验证规则，不需要硬件。"
-                    : "1. 不确定串口号就勾选「自动匹配」；\n2. 点「打开串口」；\n3. 右侧输入要发的内容后回车。\n设备端接 COM7，模拟设备占 COM8。";
+                discardText.text = stats == null
+                    ? "丢弃 0 B"
+                    : "丢弃 " + stats.DiscardedBytes + " B · 溢出 " + stats.DroppedFrames + " 帧 · 校验失败 " + stats.ChecksumFailures + " · 故障 " + stats.Faults;
+            }
+
+            if (filterConnection != null) filterConnection.transform.parent.gameObject.SetActive(true);
+        }
+
+        private void SetPortControlsInteractable(bool interactable)
+        {
+            if (portDropdown != null) portDropdown.interactable = interactable;
+            if (baudDropdown != null) baudDropdown.interactable = interactable;
+            if (dataBitsDropdown != null) dataBitsDropdown.interactable = interactable;
+            if (parityDropdown != null) parityDropdown.interactable = interactable;
+            if (stopBitsDropdown != null) stopBitsDropdown.interactable = interactable;
+            if (autoNameToggle != null) autoNameToggle.interactable = interactable;
+            if (namePatternInput != null) namePatternInput.interactable = interactable;
+        }
+
+        // ------------------------------------------------------------ 配置应用
+
+        private void RefreshPortChoices()
+        {
+            if (portDropdown == null) return;
+            var ports = SerialPortRegistry.GetPortNames();
+            var options = new List<string>(ports.Length + 2) { "（自动匹配）" };
+            options.AddRange(ports);
+            options.Add("（手动输入）");
+
+            _suppressCallbacks = true;
+            portDropdown.ClearOptions();
+            portDropdown.AddOptions(options);
+            _suppressCallbacks = false;
+        }
+
+        private void ApplyPortSettings()
+        {
+            if (_suppressCallbacks || device == null) return;
+            if (device.IsOpen)
+            {
+                Push(LogKind.Error, "串口已打开，端口参数不可修改；先关闭再调。");
+                SyncControlsFromDevice();
+                return;
+            }
+
+            var settings = device.Settings;
+            var auto = autoNameToggle != null && autoNameToggle.isOn;
+            var pattern = namePatternInput != null ? namePatternInput.text : "COM[2-9]";
+            device.SetPortNameMode(auto ? SerialPortNameMode.AutoByPattern : SerialPortNameMode.Fixed, pattern);
+
+            if (!auto && portDropdown != null)
+            {
+                var picked = portDropdown.options[portDropdown.value].text;
+                if (!picked.StartsWith("（", StringComparison.Ordinal)) settings.portName = picked;
+            }
+
+            if (baudDropdown != null && int.TryParse(baudDropdown.options[baudDropdown.value].text, out var baud)) settings.baudRate = baud;
+            if (dataBitsDropdown != null) settings.dataBits = dataBitsDropdown.value + 5;
+            if (parityDropdown != null) settings.parity = (SerialParity)parityDropdown.value;
+            if (stopBitsDropdown != null) settings.stopBits = (SerialStopBits)stopBitsDropdown.value;
+
+            device.Rebuild();
+            RefreshStatus();
+        }
+
+        private void ApplyFrameSettings()
+        {
+            if (_suppressCallbacks || device == null) return;
+
+            var frame = device.FrameConfig;
+            if (frameModeDropdown != null) frame.mode = (FrameMode)frameModeDropdown.value;
+            if (checksumDropdown != null) frame.checksum = (ChecksumKind)checksumDropdown.value;
+
+            if (delimiterInput != null && SerialConvert.TryHexToBytes(delimiterInput.text, out var delimiter, out var delimiterError))
+            {
+                if (delimiter.Length > 0 || frame.mode != FrameMode.Delimiter) frame.delimiter = delimiter;
+                else Push(LogKind.Error, "分隔符不能为空：" + delimiterError);
+            }
+
+            if (headerInput != null && SerialConvert.TryHexToBytes(headerInput.text, out var header, out var headerError))
+            {
+                if (header.Length > 0 || frame.mode != FrameMode.HeaderLength) frame.header = header;
+                else Push(LogKind.Error, "包头不能为空：" + headerError);
+            }
+
+            if (fixedLengthInput != null && int.TryParse(fixedLengthInput.text, out var fixedLength)) frame.fixedLength = Mathf.Clamp(fixedLength, 1, 65536);
+            if (idleFlushInput != null && int.TryParse(idleFlushInput.text, out var idleFlush)) frame.idleFlushMs = Mathf.Clamp(idleFlush, 0, 600000);
+
+            var table = device.EventTable;
+            if (eventStartInput != null && int.TryParse(eventStartInput.text, out var startIndex)) table.startIndex = startIndex;
+            if (eventLengthInput != null && int.TryParse(eventLengthInput.text, out var codeLength)) table.codeLength = Mathf.Clamp(codeLength, 1, 64);
+
+            var error = string.Empty;
+            if (!frame.Validate(out error)) Push(LogKind.Error, "拆包配置不合法：" + error);
+            else device.ApplyFrameConfig();
+
+            if (!table.Validate(out error)) Push(LogKind.Error, "事件表不合法：" + error);
+
+            RefreshEventRulesText();
+            UpdateFrameFieldVisibility();
+            GenerateSamples();
+        }
+
+        /// <summary>只显示当前拆包模式用得上的字段，跟检查器里的联动一致。</summary>
+        private void UpdateFrameFieldVisibility()
+        {
+            if (device == null) return;
+            var mode = device.FrameConfig.mode;
+            if (delimiterRow != null) delimiterRow.gameObject.SetActive(mode == FrameMode.Delimiter);
+            if (headerRow != null) headerRow.gameObject.SetActive(mode == FrameMode.HeaderLength);
+            if (fixedLengthRow != null) fixedLengthRow.gameObject.SetActive(mode == FrameMode.FixedLength);
+        }
+
+        private void ToggleOpen()
+        {
+            if (device == null) return;
+            if (device.IsOpen)
+            {
+                device.Close();
+                Push(LogKind.Connection, "已关闭 " + device.Settings.portName);
+                return;
+            }
+
+            ApplyPortSettings();
+            if (device.Open()) Push(LogKind.Connection, "已连接 " + device.Settings.FormatDescription());
+            else Push(LogKind.Error, "打开 " + device.Settings.portName + " 失败，检查端口是否被占用");
+            RefreshStatus();
+        }
+
+        private void SaveConfig()
+        {
+            if (device == null) return;
+            device.SaveConfig();
+            Push(LogKind.Connection, "配置已保存：" + device.ConfigPath);
+        }
+
+        private void LoadConfig()
+        {
+            if (device == null) return;
+            if (device.LoadConfig())
+            {
+                SyncControlsFromDevice();
+                GenerateSamples();
+                Push(LogKind.Connection, "配置已载入：" + device.ConfigPath);
+            }
+            else
+            {
+                Push(LogKind.Error, "配置文件不存在：" + device.ConfigPath);
             }
         }
 
-        private string BuildSendPreview()
+        // ------------------------------------------------------------ 接收
+
+        private void OnFrame(SerialFrame frame) => Push(LogKind.Frame, "收到" + frame.Length + "B HEX数据:" + frame.ToHex());
+
+        private void OnEvent(string name, SerialFrame frame)
         {
-            try
+            Push(LogKind.Event, "事件 " + name + " <- " + frame.ToHex());
+        }
+
+        private void Push(LogKind kind, string text)
+        {
+            var stamp = DateTime.Now.ToString("HH:mm:ss.fff");
+            _entries.Add(new LogEntry(kind, "[" + stamp + "] " + text));
+            if (_entries.Count > MaxLogLines) _entries.RemoveRange(0, _entries.Count - MaxLogLines);
+            AppendLine(_entries[_entries.Count - 1]);
+        }
+
+        private bool IsVisible(LogKind kind)
+        {
+            switch (kind)
             {
-                var payload = BuildPayload(out var error);
-                if (error != null) return error;
-                var kind = sendChecksumDropdown != null
-                    ? (ChecksumKind)Mathf.Clamp(sendChecksumDropdown.value, 0, 4)
-                    : ChecksumKind.None;
-                var full = Checksums.Append(payload, kind, device != null && device.FrameConfig.checksumLittleEndian);
-                return "实际发出 " + full.Length + " 字节：" + SerialConvert.BytesToHex(full);
-            }
-            catch (Exception ex)
-            {
-                return ex.Message;
+                case LogKind.Connection: return filterConnection == null || filterConnection.isOn;
+                case LogKind.Frame: return filterFrames == null || filterFrames.isOn;
+                case LogKind.Event: return filterEvents == null || filterEvents.isOn;
+                case LogKind.Error: return filterErrors == null || filterErrors.isOn;
+                default: return true;
             }
         }
 
-        private void ClearLog()
+        private void AppendLine(LogEntry entry)
         {
-            for (var i = 0; i < _lines.Count; i++)
-            {
-                if (_lines[i] != null) Destroy(_lines[i].gameObject);
-            }
-            _lines.Clear();
-            _eventLines.Clear();
-            if (eventLogText != null) eventLogText.text = string.Empty;
-            Refresh(true);
-        }
-
-        private void ResetCounters()
-        {
-            _sentCount = 0;
-            _receivedCount = 0;
-            _sentBytes = 0;
-            _receivedBytes = 0;
-            device?.Statistics?.Reset();
-            Refresh(true);
-        }
-
-        /// <summary>追加一行日志：克隆模板行、放到最下面、超出上限就销毁最旧的一行。</summary>
-        private void AddLine(string text, Color color)
-        {
+            if (!IsVisible(entry.Kind)) return;
             if (logLineTemplate == null || logContent == null) return;
 
-            var followTail = IsLogAtBottom();
-            var line = Instantiate(logLineTemplate, logContent);
-            line.gameObject.SetActive(true);
-            line.text = text;
-            line.color = color;
-            line.rectTransform.SetAsLastSibling();
-
-            _lines.Add(line);
-            while (_lines.Count > MaxLogLines)
+            if (_lines.Count >= MaxLogLines)
             {
                 var oldest = _lines[0];
                 _lines.RemoveAt(0);
                 if (oldest != null) Destroy(oldest.gameObject);
             }
 
-            if (followTail) _scrollPending = true;
+            var line = Instantiate(logLineTemplate, logContent);
+            line.gameObject.SetActive(true);
+            line.text = entry.Text;
+            line.color = entry.Kind == LogKind.Error
+                ? new Color(0.98f, 0.55f, 0.45f)
+                : entry.Kind == LogKind.Event
+                    ? new Color(0.98f, 0.72f, 0.36f)
+                    : entry.Kind == LogKind.Connection
+                        ? new Color(0.55f, 0.86f, 0.78f)
+                        : new Color(0.88f, 0.92f, 0.97f);
+            _lines.Add(line);
+
+            if (_followTail) _followTail = true;
+            Canvas.ForceUpdateCanvases();
+            if (logScroll != null) logScroll.verticalNormalizedPosition = 0f;
         }
 
-        private static string DescribeMode(FrameConfig frame)
+        private void RepaintLog()
         {
-            if (frame == null) return "原始";
-            switch (frame.mode)
+            for (var i = 0; i < _lines.Count; i++)
             {
-                case FrameMode.Delimiter: return "分隔符";
-                case FrameMode.FixedLength: return "定长 " + frame.fixedLength;
-                case FrameMode.HeaderLength: return "包头+长度";
-                default: return "原始";
+                if (_lines[i] != null) Destroy(_lines[i].gameObject);
+            }
+            _lines.Clear();
+
+            for (var i = 0; i < _entries.Count; i++) AppendLine(_entries[i]);
+        }
+
+        private void ClearLog()
+        {
+            _entries.Clear();
+            RepaintLog();
+        }
+
+        private void ResetCounters()
+        {
+            device?.Statistics?.Reset();
+            _sentCount = 0;
+            _sentBytes = 0;
+            RefreshStatus();
+        }
+
+        // ------------------------------------------------------------ 发送
+
+        private void SendOnce()
+        {
+            if (device == null) return;
+            if (!device.IsOpen)
+            {
+                Push(LogKind.Error, "串口未打开，无法发送。");
+                return;
+            }
+
+            if (!BuildPayload(out var payload, out var error))
+            {
+                Push(LogKind.Error, "发送内容不是合法的十六进制：" + error);
+                return;
+            }
+
+            var kind = sendChecksumDropdown == null ? ChecksumKind.None : (ChecksumKind)sendChecksumDropdown.value;
+            if (kind == ChecksumKind.None) device.SendBytes(payload);
+            else device.SendWithChecksum(payload, kind);
+
+            var full = kind == ChecksumKind.None ? payload : Checksums.Append(payload, kind, device.FrameConfig.checksumLittleEndian);
+            _sentCount++;
+            _sentBytes += full.Length;
+            _lastSentHex = SerialConvert.BytesToHex(full, 0, full.Length);
+            Push(LogKind.Frame, "发送" + full.Length + "B HEX数据:" + _lastSentHex);
+            if (sendPreviewText != null) sendPreviewText.text = "实际发出 " + full.Length + " 字节：" + _lastSentHex;
+            RefreshStatus();
+        }
+
+        private bool BuildPayload(out byte[] payload, out string error)
+        {
+            payload = null;
+            error = null;
+            if (sendInput == null) return false;
+            return SerialConvert.TryHexToBytes(sendInput.text, out payload, out error);
+        }
+
+        private void AutoSendTick()
+        {
+            if (autoSendToggle == null || !autoSendToggle.isOn) return;
+
+            var interval = 1f;
+            if (autoSendIntervalInput != null) float.TryParse(autoSendIntervalInput.text, out interval);
+            interval = Mathf.Clamp(interval, 0.05f, 60f);
+
+            _nextAutoSend = Time.unscaledTime + interval;
+            SendOnce();
+        }
+
+        // ------------------------------------------------------------ 模拟接收
+
+        private void SimulateOnce()
+        {
+            if (device == null || simulateInput == null) return;
+
+            // 没开串口时 Statistics 还是 null（链路尚未建立），先让链路就位再取基准值。
+            device.FlushPendingInput();
+            var stats = device.Statistics;
+            var framesBefore = stats != null ? stats.FramesReceived : 0L;
+            var discardedBefore = stats != null ? stats.DiscardedBytes : 0L;
+
+            // 走的是 InjectHex：拆包 → 校验 → 帧队列 → 事件派发，和真机完全同一条路径。
+            if (!device.InjectHex(simulateInput.text, out var error))
+            {
+                Push(LogKind.Error, "模拟数据不是合法的十六进制：" + error);
+                return;
+            }
+
+            // 不开串口时 Update 里没有链路在跑，这里手动把缓冲残留推一次。
+            device.FlushPendingInput();
+
+            var frames = (stats != null ? stats.FramesReceived : 0L) - framesBefore;
+            var discarded = (stats != null ? stats.DiscardedBytes : 0L) - discardedBefore;
+            var injected = simulateInput.text.Trim();
+
+            if (frames <= 0)
+            {
+                var reason = DescribeNoFrameReason(injected, discarded);
+                Push(LogKind.Error, "模拟数据没有拆出整帧：" + reason + "（" + injected + "）");
+                if (simulateHintText != null)
+                    simulateHintText.text = "未拆出整帧 · " + reason + "\n点「重新生成」可以拿一条符合当前配置的数据。";
+                return;
+            }
+
+            if (simulateHintText != null)
+            {
+                simulateHintText.text = "已注入 " + injected + "，拆出 " + frames + " 帧" + (discarded > 0 ? "，丢弃 " + discarded + " B" : string.Empty);
             }
         }
 
-        private static int ParseInt(TMP_Dropdown dropdown, int fallback)
+        /// <summary>没拆出帧时给一句能照着改的解释，而不是静默失败。</summary>
+        private string DescribeNoFrameReason(string hex, long discarded)
         {
-            if (dropdown == null || dropdown.options.Count == 0) return fallback;
-            return int.TryParse(dropdown.options[dropdown.value].text, out var value) ? value : fallback;
+            var config = device.FrameConfig;
+            switch (config.mode)
+            {
+                case FrameMode.HeaderLength:
+                {
+                    var header = SerialConvert.BytesToHex(config.header, 0, config.header != null ? config.header.Length : 0);
+                    if (string.IsNullOrEmpty(header)) return "包头为空，检查拆包配置";
+                    return "数据里没有包头 " + header + "，被当成噪声丢弃";
+                }
+                case FrameMode.Delimiter:
+                {
+                    var delimiter = SerialConvert.BytesToHex(config.delimiter, 0, config.delimiter != null ? config.delimiter.Length : 0);
+                    if (string.IsNullOrEmpty(delimiter)) return "分隔符为空，检查拆包配置";
+                    return "数据末尾缺少分隔符 " + delimiter + "，还在等后续字节";
+                }
+                case FrameMode.FixedLength:
+                    return "定长模式要求 " + config.fixedLength + " 字节，给的数据长度不够或不对";
+                default:
+                    return discarded > 0 ? "字节被丢弃" : "数据不合法";
+            }
         }
 
-        private static int ParseInt(TMP_InputField field, int fallback)
+        private void GenerateSamples()
         {
-            if (field == null || string.IsNullOrEmpty(field.text)) return fallback;
-            return int.TryParse(field.text, out var value) ? value : fallback;
+            if (device == null) return;
+            var samples = SerialFrameFactory.GenerateSet(device.FrameConfig, device.EventTable, _samples.Length);
+            for (var i = 0; i < _samples.Length; i++)
+            {
+                _samples[i] = i < samples.Count ? samples[i] : default;
+                RefreshSampleSlot(i);
+            }
+
+            // 用户没动过输入框时，默认填一条「当前配置真的能拆出帧」的数据，
+            // 这样点「模拟接收」立刻就有结果，不会被默认的 A0 01 02 03 打回。
+            if (!_simulateEdited && simulateInput != null)
+            {
+                for (var i = 0; i < _samples.Length; i++)
+                {
+                    if (_samples[i].IsEmpty) continue;
+                    if (_samples[i].Kind != FrameSampleKind.Event && i > 0) continue;
+                    simulateInput.SetTextWithoutNotify(_samples[i].Hex);
+                    if (_samples[i].Kind == FrameSampleKind.Event) break;
+                }
+            }
         }
 
-        private static float ParseFloat(TMP_InputField field, float fallback)
+        private void RegenerateSample(int index)
         {
-            if (field == null || string.IsNullOrEmpty(field.text)) return fallback;
-            return float.TryParse(field.text, out var value) ? value : fallback;
+            if (device == null || index < 0 || index >= _samples.Length) return;
+            var kind = _samples[index].IsEmpty ? FrameSampleKind.Event : _samples[index].Kind;
+            _samples[index] = SerialFrameFactory.Generate(device.FrameConfig, device.EventTable, kind, Environment.TickCount + index);
+            RefreshSampleSlot(index);
+        }
+
+        private void RefreshSampleSlot(int index)
+        {
+            if (index < 0 || index >= _samples.Length) return;
+
+            var sample = _samples[index];
+            var text = sampleTexts != null && index < sampleTexts.Length ? sampleTexts[index] : null;
+            if (text != null)
+            {
+                text.text = sample.IsEmpty
+                    ? "（当前配置造不出这一类数据）"
+                    : SerialFrameFactory.Describe(sample.Kind) + "  ·  " + sample.Hex;
+            }
+
+            if (sampleCopyButtons != null && index < sampleCopyButtons.Length && sampleCopyButtons[index] != null)
+            {
+                sampleCopyButtons[index].interactable = !sample.IsEmpty;
+            }
+            if (sampleRegenButtons != null && index < sampleRegenButtons.Length && sampleRegenButtons[index] != null)
+            {
+                sampleRegenButtons[index].interactable = true;
+            }
+        }
+
+        private void CopySample(int index)
+        {
+            if (index < 0 || index >= _samples.Length) return;
+            var sample = _samples[index];
+            if (sample.IsEmpty) return;
+            GUIUtility.systemCopyBuffer = sample.Hex;
+            Push(LogKind.Connection, "已复制：" + sample.Hex);
+        }
+
+        private static int IndexOf(List<TMP_Dropdown.OptionData> options, string text)
+        {
+            if (options == null) return 0;
+            for (var i = 0; i < options.Count; i++)
+            {
+                if (string.Equals(options[i].text, text, StringComparison.OrdinalIgnoreCase)) return i;
+            }
+            return 0;
         }
     }
 }

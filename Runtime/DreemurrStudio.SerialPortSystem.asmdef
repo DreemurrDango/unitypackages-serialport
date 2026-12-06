@@ -1,9 +1,7 @@
 {
     "name": "DreemurrStudio.SerialPortSystem",
     "rootNamespace": "DreemurrStudio.SerialPortSystem",
-    "references": [
-        "GUID:7fce0c1115269a0448efb3c01fa74bdb"
-    ],
+    "references": [],
     "includePlatforms": [],
     "excludePlatforms": [],
     "allowUnsafeCode": true,

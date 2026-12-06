@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -21,7 +21,9 @@ namespace DreemurrStudio.SerialPortSystem
     /// 串口设备门面：挂到场景物体上、填好端口参数即可收发。
     ///
     /// 数据流：后台读线程 → FrameFramer 拆包 → 帧队列 → Update() 里 Drain 并派发事件。
-    /// 所有 UnityEvent 都在主线程触发，可以直接改 UI / 调 Unity API。
+    /// 所有回调都在主线程触发，可以直接改 UI / 调 Unity API。
+    /// 载荷一律按十六进制处理：本模块只解决「串口通不通」和「这一帧是不是某个事件」，
+    /// 文本协议（AT 指令之类）请在上面再包一层。
     /// </summary>
     [AddComponentMenu("DreemurrStudio/串口设备 (Serial Port Device)")]
     public class SerialPortDevice : MonoBehaviour
@@ -31,7 +33,7 @@ namespace DreemurrStudio.SerialPortSystem
         private const string FallbackConfigName = "SerialPortDevice";
 
         [Header("连接参数")]
-        [Tooltip("串口参数：端口名、波特率、数据位、校验位、停止位、流控与超时。端口名填 COM7 这样的名字。")]
+        [Tooltip("串口参数：端口名、波特率、数据位、校验位、停止位。端口名填 COM7 这样的名字。")]
         [SerializeField] private SerialPortSettings settings = new SerialPortSettings();
 
         [Header("端口名解析")]
@@ -62,9 +64,9 @@ namespace DreemurrStudio.SerialPortSystem
         [Tooltip("帧队列上限。主线程卡顿时溢出的最旧帧会被丢弃，并计入统计的「溢出」。")]
         [SerializeField] private int queueCapacity = 4096;
 
-        [Header("事件规则")]
-        [Tooltip("事件规则：先按「帧前缀 / 逐字节掩码 / 任意帧」筛选，再可选地从帧里取某个字节作为取值。\n短事件码（A0、A1）用帧前缀；带包头和校验码的设备用掩码或前缀 + 取值偏移。")]
-        [SerializeField] private List<SerialEventRule> eventRules = new List<SerialEventRule>();
+        [Header("事件")]
+        [Tooltip("事件表：先按「开始位 + 长度」从帧里截出事件码窗口，再和每条事件的十六进制码比对。\n按钮类设备发 A0、A1：开始位 0、长度 1。读卡器把标记放在数据中间：开始位填那个字节的位置。")]
+        [SerializeField] private SerialEventTable eventTable = new SerialEventTable();
 
         [Header("日志")]
         [Tooltip("打开/关闭串口时打一条 Log。")]
@@ -73,21 +75,18 @@ namespace DreemurrStudio.SerialPortSystem
         [Tooltip("每收到一帧打一条 Log。高频设备打开会刷屏，只在调试时勾选。")]
         [SerializeField] private bool logFrames = false;
 
-        [Tooltip("命中事件规则时打一条 Log。")]
+        [Tooltip("命中事件时打一条 Log。")]
         [SerializeField] private bool logEvents = false;
 
         [Tooltip("读写异常、打开失败时打 LogError。建议保持勾选，否则串口打不开时只能看到「没有数据」。")]
         [SerializeField] private bool logErrors = true;
 
         [Header("UnityEvent")]
-        [Tooltip("(事件名, 整帧十六进制)。命中事件规则时事件名是规则名，没命中时是空字符串。")]
-        [SerializeField] private UnityEvent<string, string> onFrameEvent = new UnityEvent<string, string>();
+        [Tooltip("（十六进制帧内容）每收到一帧都会触发，不管有没有命中事件。\n灯控这类整帧交给下游自己解析的协议靠它。")]
+        [SerializeField] private UnityEvent<string> onFrame = new UnityEvent<string>();
 
-        [Tooltip("(事件名, 文本内容)，按 Settings 里的 Encoding 解码。")]
-        [SerializeField] private UnityEvent<string, string> onFrameText = new UnityEvent<string, string>();
-
-        [Tooltip("(事件名, 取值标签, 整帧十六进制)。\n取值标签来自规则的映射表，例如「上」「下」；没有配取值时是空字符串。\n这是接业务逻辑最常用的一个事件。")]
-        [SerializeField] private UnityEvent<string, string, string> onEventValue = new UnityEvent<string, string, string>();
+        [Tooltip("（事件名, 十六进制帧内容）命中事件表时触发。事件名来自事件表里的规则。")]
+        [SerializeField] private UnityEvent<string, string> onEvent = new UnityEvent<string, string>();
 
         [Tooltip("串口出错时触发，参数是错误描述，可以直接接到 UI 上提示玩家。")]
         [SerializeField] private UnityEvent<string> onLinkFault = new UnityEvent<string>();
@@ -106,7 +105,7 @@ namespace DreemurrStudio.SerialPortSystem
 
         public FrameConfig FrameConfig => frameConfig;
 
-        public IReadOnlyList<SerialEventRule> EventRules => eventRules;
+        public SerialEventTable EventTable => eventTable;
 
         public SerialPortNameMode NameMode => nameMode;
 
@@ -115,15 +114,20 @@ namespace DreemurrStudio.SerialPortSystem
         /// <summary>配置文件名（不含扩展名）；留空表示跟随 GameObject 名字。</summary>
         public string ConfigFileName => configFileName;
 
-        /// <summary>配置文件在 StreamingAssets 下的完整路径。</summary>
+        /// <summary>配置文件完整路径（StreamingAssets 下）。</summary>
         public string ConfigPath => ResolveConfigPath(null);
+
+        // 运行期可改的日志开关（演示场景里的筛选按钮用）。
+        public bool LogConnection { get => logConnection; set => logConnection = value; }
+        public bool LogFrames { get => logFrames; set => logFrames = value; }
+        public bool LogEvents { get => logEvents; set => logEvents = value; }
+        public bool LogErrors { get => logErrors; set => logErrors = value; }
 
         /// <summary>收到任意一帧（在 Update 中触发，主线程）。</summary>
         public event Action<SerialFrame> FrameReceived;
-        /// <summary>命中事件规则（事件名, 帧）。</summary>
-        public event Action<string, SerialFrame> EventReceived;
-        /// <summary>命中事件规则（事件名, 取值描述, 帧）。取值描述可能是映射标签、文本或数字。</summary>
-        public event Action<string, string, SerialFrame> EventFired;
+
+        /// <summary>命中事件（事件名, 帧）。</summary>
+        public event Action<string, SerialFrame> EventFired;
 
         private void OnEnable()
         {
@@ -146,7 +150,7 @@ namespace DreemurrStudio.SerialPortSystem
         {
             if (_link == null) return;
 
-            // 一次取一批（高频场景比逐帧取便宜），再逐帧做规则匹配与派发。
+            // 一次取一批（高频场景比逐帧取便宜），再逐帧做事件匹配与派发。
             var count = _link.Drain(_dispatchBuffer, maxFramesPerUpdate);
             if (count <= 0) return;
 
@@ -236,7 +240,15 @@ namespace DreemurrStudio.SerialPortSystem
             if (logConnection) Debug.Log($"[SerialPort] 已关闭 {settings.portName}");
         }
 
-        /// <summary>改完参数后重建链路（会关闭再打开）。</summary>
+        /// <summary>改完串口参数后重建链路（会关闭再打开，用于运行期换端口/波特率）。</summary>
+        public bool Reopen()
+        {
+            Close();
+            Rebuild();
+            return Open();
+        }
+
+        /// <summary>改完参数后重建链路（不自动打开）。</summary>
         public void Rebuild()
         {
             _link?.Dispose();
@@ -245,9 +257,31 @@ namespace DreemurrStudio.SerialPortSystem
             _link.Faulted += OnFault;
         }
 
-        public void SendHex(string hex) => _link?.SendHex(hex);
+        /// <summary>
+        /// 把当前 FrameConfig 应用到链路：已经打开时不关串口，只换拆包器。
+        /// 运行期改拆包/校验参数后调用它，下一条数据即按新规则处理。
+        /// </summary>
+        public void ApplyFrameConfig()
+        {
+            if (_link == null)
+            {
+                Rebuild();
+                return;
+            }
 
-        public void SendText(string text) => _link?.SendText(text);
+            _link.QueueCapacity = queueCapacity;
+            _link.Reconfigure(frameConfig);
+            if (logConnection) Debug.Log("[SerialPort] 拆包配置已更新");
+        }
+
+        /// <summary>把队列上限等运行参数应用到已打开的链路。</summary>
+        public void ApplyRuntimeLimits()
+        {
+            if (_link == null) return;
+            _link.QueueCapacity = queueCapacity;
+        }
+
+        public void SendHex(string hex) => _link?.SendHex(hex);
 
         public void SendBytes(byte[] data) => _link?.Send(data);
 
@@ -264,29 +298,48 @@ namespace DreemurrStudio.SerialPortSystem
 
         public void ClearQueue() => _link?.ClearQueue();
 
+        /// <summary>丢弃拆包缓存里尚未凑成整帧的字节。</summary>
+        public void DiscardPendingInput() => _link?.DiscardPending();
+
         /// <summary>
-        /// 把一段合成的十六进制数据当成「刚收到的一帧」走完整的事件分发，不经过串口与拆包器。
-        /// 用于在编辑器里对着协议文档验证事件规则，以及在没有硬件时调试事件逻辑。
+        /// 模拟接收一段十六进制数据：字节走和真实串口完全相同的路径
+        /// （拆包 → 校验 → 帧队列 → 事件派发），只是不经过端口。
+        /// 不合拆包规则的数据会被丢弃并计入统计，行为和真机一致。
         /// </summary>
-        public bool InjectFrameHex(string hex, out string error)
+        public bool InjectHex(string hex, out string error)
         {
-            byte[] data;
-            if (!SerialConvert.TryHexToBytes(hex, out data, out error)) return false;
+            if (!SerialConvert.TryHexToBytes(hex, out var data, out error)) return false;
+
             if (data.Length == 0)
             {
                 error = "十六进制内容为空";
                 return false;
             }
 
-            Dispatch(new SerialFrame(data, System.Diagnostics.Stopwatch.GetTimestamp(), 0L));
+            InjectBytes(data);
             return true;
         }
 
-        /// <summary>同上，直接给字节数组。</summary>
-        public void InjectFrame(byte[] data)
+        /// <summary>模拟接收一段字节（同上）。</summary>
+        public void InjectBytes(byte[] data)
         {
-            if (data == null || data.Length == 0) return;
-            Dispatch(new SerialFrame(data, System.Diagnostics.Stopwatch.GetTimestamp(), 0L));
+            EnsureLink();
+            _link.Inject(data);
+        }
+
+        /// <summary>
+        /// 把拆包缓存里的残留当成最后一帧交出去，模拟「设备发完就停、触发自动断帧」。
+        /// 返回这次吐出的帧数。
+        /// </summary>
+        public int FlushPendingInput()
+        {
+            EnsureLink();
+            return _link.FlushPending();
+        }
+
+        private void EnsureLink()
+        {
+            if (_link == null) Rebuild();
         }
 
         /// <summary>把当前参数存成 JSON（默认落在 StreamingAssets/Configs/ComConfigs）。</summary>
@@ -296,7 +349,7 @@ namespace DreemurrStudio.SerialPortSystem
             var directory = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
-            var payload = new DeviceConfigPayload(settings.Clone(), frameConfig.Clone(), eventRules, nameMode, namePattern);
+            var payload = new DeviceConfigPayload(settings.Clone(), frameConfig.Clone(), eventTable, nameMode, namePattern);
             File.WriteAllText(path, JsonUtility.ToJson(payload, true));
             if (logConnection) Debug.Log($"[SerialPort] 配置已保存到 {path}");
         }
@@ -330,7 +383,11 @@ namespace DreemurrStudio.SerialPortSystem
             // 用 FromJsonOverwrite 就地覆盖，保持 Inspector 里持有的对象引用不变。
             if (payload.settings != null) JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(payload.settings), settings);
             if (payload.frameConfig != null) JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(payload.frameConfig), frameConfig);
-            if (payload.eventRules != null) eventRules = new List<SerialEventRule>(payload.eventRules);
+            if (payload.eventTable != null)
+            {
+                eventTable = new SerialEventTable();
+                JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(payload.eventTable), eventTable);
+            }
             if (payload.nameMode.HasValue) nameMode = payload.nameMode.Value;
             if (!string.IsNullOrEmpty(payload.namePattern)) namePattern = payload.namePattern;
 
@@ -346,7 +403,7 @@ namespace DreemurrStudio.SerialPortSystem
             return true;
         }
 
-        /// <summary>把当前 Inspector 里的参数写回场景（运行时改了 NameMode 之类需要保存时用）。</summary>
+        /// <summary>切换端口名解析方式（演示场景在运行期调用）。</summary>
         public void SetPortNameMode(SerialPortNameMode mode, string pattern)
         {
             nameMode = mode;
@@ -403,44 +460,22 @@ namespace DreemurrStudio.SerialPortSystem
 
         private void Dispatch(SerialFrame frame)
         {
-            if (logFrames) Debug.Log($"[SerialPort] 收 {frame.ToHex()}");
+            var hex = frame.ToHex();
+            if (logFrames) Debug.Log($"[SerialPort] 收 {frame.Length}B {hex}");
 
             FrameReceived?.Invoke(frame);
 
-            var hex = frame.ToHex();
-            var text = frame.ToText(settings.encoding);
+            SerialEventRule matched = null;
+            if (eventTable != null && eventTable.TryMatch(frame.Data, 0, frame.Length, out var rule)) matched = rule;
 
-            var matched = false;
-            if (eventRules != null)
+            if (matched != null)
             {
-                for (var i = 0; i < eventRules.Count; i++)
-                {
-                    var rule = eventRules[i];
-                    if (rule == null || !rule.IsValid) continue;
-                    if (!SerialEventMatcher.TryMatch(rule, frame.Data, 0, frame.Length, out var match)) continue;
-
-                    matched = true;
-                    var value = match.DescribeValue();
-                    if (logEvents)
-                    {
-                        Debug.Log(string.IsNullOrEmpty(value)
-                            ? $"[SerialPort] 事件 {match.Name} <- {hex}"
-                            : $"[SerialPort] 事件 {match.Name} = {value} <- {hex}");
-                    }
-
-                    EventReceived?.Invoke(match.Name, frame);
-                    EventFired?.Invoke(match.Name, value, frame);
-                    onFrameEvent?.Invoke(match.Name, rule.includePayload ? hex : string.Empty);
-                    onFrameText?.Invoke(match.Name, rule.includePayload ? text : string.Empty);
-                    onEventValue?.Invoke(match.Name, value, rule.includePayload ? hex : string.Empty);
-                }
+                if (logEvents) Debug.Log($"[SerialPort] 事件 {matched.name} <- {hex}");
+                EventFired?.Invoke(matched.name, frame);
+                onEvent?.Invoke(matched.name, hex);
             }
 
-            if (!matched)
-            {
-                onFrameEvent?.Invoke(string.Empty, hex);
-                onFrameText?.Invoke(string.Empty, text);
-            }
+            onFrame?.Invoke(hex);
         }
 
         private void OnValidate()
@@ -449,6 +484,7 @@ namespace DreemurrStudio.SerialPortSystem
             queueCapacity = Mathf.Clamp(queueCapacity, 1, 1 << 20);
             if (settings == null) settings = new SerialPortSettings();
             if (frameConfig == null) frameConfig = new FrameConfig();
+            if (eventTable == null) eventTable = new SerialEventTable();
             if (string.IsNullOrEmpty(namePattern)) namePattern = DefaultPortPattern;
 
 #if UNITY_EDITOR
@@ -504,18 +540,18 @@ namespace DreemurrStudio.SerialPortSystem
         {
             public SerialPortSettings settings;
             public FrameConfig frameConfig;
-            public List<SerialEventRule> eventRules;
+            public SerialEventTable eventTable;
             public SerialPortNameMode? nameMode;
             public string namePattern;
 
             public DeviceConfigPayload() { }
 
             public DeviceConfigPayload(SerialPortSettings settings, FrameConfig frameConfig,
-                List<SerialEventRule> rules, SerialPortNameMode mode, string pattern)
+                SerialEventTable table, SerialPortNameMode mode, string pattern)
             {
                 this.settings = settings;
                 this.frameConfig = frameConfig;
-                eventRules = rules != null ? new List<SerialEventRule>(rules) : new List<SerialEventRule>();
+                eventTable = table;
                 nameMode = mode;
                 namePattern = pattern;
             }

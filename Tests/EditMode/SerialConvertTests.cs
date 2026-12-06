@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using NUnit.Framework;
 using DreemurrStudio.SerialPortSystem.Core;
 
@@ -37,15 +37,6 @@ namespace DreemurrStudio.SerialPortSystem.Tests
             Assert.AreEqual("A0FF00", SerialConvert.BytesToHexCompact(new byte[] { 0xA0, 0xFF, 0x00 }, 0, 3));
         }
 
-        [Test]
-        public void 文本编解码_按编码往返()
-        {
-            var bytes = SerialConvert.FromText("AB", PayloadEncoding.Ascii);
-            Assert.AreEqual("AB", SerialConvert.ToText(bytes, 0, bytes.Length, PayloadEncoding.Ascii));
-
-            var utf8 = SerialConvert.FromText("中文", PayloadEncoding.Utf8);
-            Assert.AreEqual("中文", SerialConvert.ToText(utf8, 0, utf8.Length, PayloadEncoding.Utf8));
-        }
 
         [Test]
         public void 设置校验_拦住非法参数()

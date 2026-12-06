@@ -3,6 +3,32 @@
 > 此文件记录了该软件包所有重要的变更
 > 文件格式基于 [Keep a Changelog](http://keepachangelog.com/en/1.0.0/) 更新日志规范，且此项目版本号遵循 [语义化版本](http://semver.org/spec/v2.0.0.html) 规范
 
+## [6.1.0] - 2026-12-06
+
+### 新增
+
+- 事件系统按「设备级协议 + 事件级码表」重做，替换 6.0.2 的匹配器方案：
+  - 新增 `SerialEventTable`（设备级）：`startIndex` 开始位（可为负数，表示从帧尾倒数）、`codeLength` 比对长度（1~64）、`rules` 事件码表；提供 `Validate` / `ResolveStart` / `TryGetWindow` / `TryMatch` / `Clone`。
+  - `SerialEventRule` 精简为 `name` + `code` 两个字段（事件名 + 十六进制事件码），带解析缓存与 `TryGetCodeStatic`，Inspector 校验未序列化的文本时可用。
+  - `SerialPortDevice` 的 `eventRules` 字段替换为 `eventTable`，回调统一为 `onEvent(事件名, 整帧十六进制)` 与 `EventFired(string, SerialFrame)`；未命中时不触发事件回调，但仍会触发 `FrameReceived` / `onFrame`。
+- 新增 `SerialFrameFactory`（`Tests` 之外的运行时程序集，供演示场景与自动化复现使用）：按当前 `FrameConfig` + `SerialEventTable` 反推生成四种模拟帧——触发事件 / 不触发事件 / 校验失败被丢弃 / 不合拆包规则被丢弃，`AvailableKinds` 只返回当前配置真正可能产生的效果。
+- 新增 `SerialLink.Inject(byte[])`：把字节直接送进真实拆包链路（不经过端口），用于模拟接收；`SerialLink.FlushPending()` 提升为公开方法并返回吐出的帧数，`DiscardPending()` 清空缓冲。
+- `SerialPortDevice` 新增 `InjectHex(string, out string)` / `InjectBytes(byte[])` / `FlushPendingInput()` / `DiscardPendingInput()` / `ApplyFrameConfig()` / `ApplyRuntimeLimits()` / `Reopen()`，以及运行期可读写的 `LogConnection` / `LogFrames` / `LogEvents` / `LogErrors`。
+- 演示场景重做为四个区块：01 设备配置（与 Inspector 高度重合的运行时面板，串口打开期间端口参数置灰）、02 接收区（可滚动日志视窗 + 四种日志类型筛选 + 收发与丢弃统计）、03 发送区（十六进制 + 可选追加校验 + 定时发送）、04 模拟接收与推荐用例（可编辑输入、一键模拟接收、三条按当前配置生成的推荐用例，带复制/重新生成与期望效果标签）。
+
+### 更改
+
+- **数据一律按十六进制**：移除 `PayloadEncoding` 枚举与 `SerialPortSettings.encoding`、`SerialLink.SendText`、`SerialFrame.ToText`、`SerialConvert.ToText` / `FromText`、`SerialPortDevice.onFrameText`。文本协议请在业务层自行编码后 `SendBytes`。
+- **解除对 `com.dreemurrstudio.core` 的依赖**：`Runtime` 的 asmdef `references` 改为空数组，`package.json` 删除 `dependencies`；`HidDeviceBehaviour` 不再使用 `UnityMainThreadDispatcher`，改为包内自带的两级线程安全队列（报告队列上限 256、故障队列上限 32，`Update()` 内统一在主线程派发）。
+- `SerialPortDeviceEditor` 重排为分区块 + 联动显隐：选「自动匹配」才显示匹配规则；拆包区只画当前模式适用的字段，校验码为「无」时不画字节序；不常用项（流控、DTR/RTS、读写超时/缓冲、`MaxFrameLength`、`MaxPendingBytes`、`IdleFlushMs`、`KeepInvalidFrames`、`MaxFramesPerUpdate`、`QueueCapacity`）收进「高级」并由 `EditorPrefs` 记住展开状态；「打开串口 / 重建链路」按钮仅在播放模式出现；配置文件路径用只读框显示，右侧按钮改为「打开」，直接调系统默认程序。
+- `FrameConfig` 的 `Delimiter` / `Header` 在 Inspector 内改用 `HexBytesDrawer`，直接输入 `AA 55`、`0D 0A`（同时兼容 `0xAA`、`aa-55`、`AA55`）。
+- 配置文件命名默认跟随 GameObject 名（显式 `Config File Name` 优先），物体改名时自动迁移旧的配置文件。
+
+### 移除
+
+- `SerialEventMatcher` 及 `EventMatchMode` / `EventValueMode` / `SerialEventValueMap` 整套匹配器（被事件表取代）。
+- `Editor/SerialEventRuleDrawer.cs`（事件规则改为事件表后不再需要）。
+- 演示场景中的 `RemoteDeviceSimulator` 与其开关按钮：真实项目接真机，虚拟串口应由外部串口调试助手提供；无硬件验证改用「模拟接收」。
 ## [6.0.2] - 2026-12-02
 
 ### 新增

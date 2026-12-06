@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace DreemurrStudio.SerialPortSystem.Core
 {
@@ -27,7 +27,6 @@ namespace DreemurrStudio.SerialPortSystem.Core
         public bool IsEmpty => Length == 0;
 
         public string ToHex() => SerialConvert.BytesToHex(Data, 0, Length);
-        public string ToText(PayloadEncoding encoding) => SerialConvert.ToText(Data, 0, Length, encoding);
 
         public override string ToString() => $"#{Sequence} {Length}B {ToHex()}";
     }

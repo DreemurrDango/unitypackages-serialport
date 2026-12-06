@@ -1,10 +1,9 @@
-﻿#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
 
 using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
-using DreemurrStudio.Core;
 
 namespace DreemurrStudio.SerialPortSystem.UsbHid
 {
@@ -32,7 +31,11 @@ namespace DreemurrStudio.SerialPortSystem.UsbHid
         [SerializeField] private UnityEvent<string> onReport = new UnityEvent<string>();
         [SerializeField] private UnityEvent<string> onFault = new UnityEvent<string>();
 
+        // 后台线程只往这两个队列里塞，Update() 在主线程取走再触发事件。
+        // 这样就不依赖任何外部的主线程调度器，包可以单独存在。
+        private readonly object _pendingSync = new object();
         private readonly Queue<byte[]> _pending = new Queue<byte[]>();
+        private readonly Queue<string> _pendingFaults = new Queue<string>();
         private HidDevice _device;
 
         public HidDevice Device => _device;
@@ -59,14 +62,30 @@ namespace DreemurrStudio.SerialPortSystem.UsbHid
 
         private void Update()
         {
-            if (_pending.Count == 0) return;
-
-            while (_pending.Count > 0)
+            while (true)
             {
-                var report = _pending.Dequeue();
-                if (logReports) Debug.Log($"[HID] 收 {SerialPortSystem.Core.SerialConvert.BytesToHex(report)}");
+                string fault = null;
+                lock (_pendingSync)
+                {
+                    if (_pendingFaults.Count > 0) fault = _pendingFaults.Dequeue();
+                }
+                if (fault == null) break;
+                Fail(fault);
+            }
+
+            while (true)
+            {
+                byte[] report;
+                lock (_pendingSync)
+                {
+                    if (_pending.Count == 0) return;
+                    report = _pending.Dequeue();
+                }
+
+                var hex = SerialPortSystem.Core.SerialConvert.BytesToHex(report);
+                if (logReports) Debug.Log($"[HID] 收 {hex}");
                 ReportReceived?.Invoke(report);
-                onReport?.Invoke(SerialPortSystem.Core.SerialConvert.BytesToHex(report));
+                onReport?.Invoke(hex);
             }
         }
 
@@ -116,7 +135,11 @@ namespace DreemurrStudio.SerialPortSystem.UsbHid
             device.ReportReceived -= OnReportFromThread;
             device.Faulted -= OnFaultFromThread;
             device.Dispose();
-            _pending.Clear();
+            lock (_pendingSync)
+            {
+                _pending.Clear();
+                _pendingFaults.Clear();
+            }
         }
 
         /// <summary>重新枚举并打开（插拔后调用）。</summary>
@@ -155,31 +178,24 @@ namespace DreemurrStudio.SerialPortSystem.UsbHid
             return builder.ToString();
         }
 
+        // 读线程回调：只入队，不碰 Unity API。
         private void OnReportFromThread(byte[] report)
         {
-            var dispatcher = UnityMainThreadDispatcher.Instance(false, true);
-            if (dispatcher != null)
+            lock (_pendingSync)
             {
-                dispatcher.Enqueue(() => Enqueue(report));
-                return;
+                // 积压过多说明主线程卡住，丢掉最旧的报告避免内存增长。
+                while (_pending.Count >= 256) _pending.Dequeue();
+                _pending.Enqueue(report);
             }
-
-            // 没有调度器（例如纯逻辑测试）时直接入队，由 Update 在主线程消费。
-            Enqueue(report);
-        }
-
-        private void Enqueue(byte[] report)
-        {
-            // 积压过多说明主线程卡住，丢掉最旧的报告避免内存增长。
-            while (_pending.Count >= 256) _pending.Dequeue();
-            _pending.Enqueue(report);
         }
 
         private void OnFaultFromThread(string message, Exception exception)
         {
-            var dispatcher = UnityMainThreadDispatcher.Instance(false, true);
-            if (dispatcher != null) dispatcher.Enqueue(() => Fail(message));
-            else Fail(message);
+            lock (_pendingSync)
+            {
+                while (_pendingFaults.Count >= 32) _pendingFaults.Dequeue();
+                _pendingFaults.Enqueue(message);
+            }
         }
 
         private void Fail(string message)
