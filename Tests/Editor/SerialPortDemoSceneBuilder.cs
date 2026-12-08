@@ -384,7 +384,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             HLine(card, "SepC", 24f, y, 472f, 1f, CardLine);
             y -= 14f;
 
-            Tmp(card, "SimTitle", 24f, y, 472f, 20f, "模拟接收（不插硬件）", 12f, Amber, FontStyles.Bold);
+            Tmp(card, "SimTitle", 24f, y, 472f, 20f, "模拟接收", 12f, Amber, FontStyles.Bold);
             y -= 22f;
 
             var simBg = Panel(card, "SimBg", 24f, y, 472f, 110f, FieldBg);

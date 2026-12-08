@@ -17,6 +17,7 @@
 ### 说明
 
 - 场景布局位置（`anchoredPosition` / `sizeDelta`）仍由构建器写死，没有改用 LayoutGroup：这是刻意选择，理由见 README「六、演示场景」的说明。
+- 场景构建器在重建前会把现有场景复制到 `Temp/SceneBackups/SerialPortDemo.unity.bak`：重建会整场景覆盖，手工调过的排版只有这份留底。
 
 ## [6.1.1] - 2026-12-08
 
