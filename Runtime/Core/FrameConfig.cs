@@ -55,7 +55,7 @@ namespace DreemurrStudio.SerialPortSystem.Core
         [Tooltip("包头+长度模式：长度字段里的值是否已经包含包头与长度字段本身。\n不勾选（默认）= 长度只描述它之后的载荷，总长会自动加上包头和校验码。")]
         public bool lengthIncludesHeader = false;
 
-        [Tooltip("帧尾校验码类型：None 不校验；CRC16-MODBUS 最常见；XOR8/SUM8/SUM16 用于简单协议。设为非 None 后，接收时会自动校验，发送时可以用 SerialPortDevice.SendWithChecksum 自动追加。")]
+        [Tooltip("帧尾校验码类型：None 不校验；CRC16-MODBUS 最常见；XOR8/SUM8/SUM16 用于简单协议。\n设为非 None 后，除「分隔符」模式以外的三种模式都会在接收时自动校验，不合格的帧丢弃；发送时可以用 SerialPortDevice.SendWithChecksum 自动追加。")]
         public ChecksumKind checksum = ChecksumKind.None;
 
         [Tooltip("16 位校验码的字节序：勾选为低字节在前（CRC16/MODBUS 就是这种）。")]

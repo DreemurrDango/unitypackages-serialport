@@ -220,6 +220,37 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
 
         // ------------------------------------------------------------ 拆包
 
+        /// <summary>
+        /// byte[] 按十六进制文本编辑。Unity 默认的数组控件要求逐项填十进制，
+        /// 对着协议文档抄 AA 55 得先算成 170 85，非常容易敲错。
+        /// </summary>
+        private static void HexBytesRow(SerializedProperty prop, GUIContent label, string hint)
+        {
+            var bytes = HexBytesDrawer.ReadBytes(prop);
+            var text = HexBytesDrawer.ToHex(bytes);
+
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.PrefixLabel(label);
+            EditorGUI.BeginChangeCheck();
+            var edited = EditorGUILayout.DelayedTextField(text);
+            if (EditorGUI.EndChangeCheck())
+            {
+                if (HexBytesDrawer.TryParse(edited, out var parsed, out var error))
+                {
+                    HexBytesDrawer.WriteBytes(prop, parsed);
+                }
+                else
+                {
+                    Debug.LogWarning($"[SerialPort] {label.text} 解析失败：{error}");
+                }
+            }
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUI.indentLevel++;
+            EditorGUILayout.LabelField("十六进制，空格可选，例如 " + hint, EditorStyles.miniLabel);
+            EditorGUI.indentLevel--;
+        }
+
         private void DrawFrameSection()
         {
             var frameProp = serializedObject.FindProperty("frameConfig");
@@ -237,14 +268,18 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             switch (mode)
             {
                 case FrameMode.Delimiter:
-                    EditorGUILayout.PropertyField(frameProp.FindPropertyRelative("delimiter"), new GUIContent("分隔符", "十六进制，例如 0D 0A 表示 \\r\\n。直接敲 AA 55 即可，不用换算十进制。"));
+                    HexBytesRow(frameProp.FindPropertyRelative("delimiter"),
+                        new GUIContent("分隔符", "十六进制，直接敲 0D 0A 或 0D0A，不用换算十进制。"),
+                        "0D 0A（回车换行）");
                     EditorGUILayout.PropertyField(frameProp.FindPropertyRelative("includeDelimiter"), new GUIContent("分隔符算进帧内容"));
                     break;
                 case FrameMode.FixedLength:
                     EditorGUILayout.PropertyField(frameProp.FindPropertyRelative("fixedLength"), new GUIContent("每帧字节数"));
                     break;
                 case FrameMode.HeaderLength:
-                    EditorGUILayout.PropertyField(frameProp.FindPropertyRelative("header"), new GUIContent("包头", "十六进制，例如 AA 55。"));
+                    HexBytesRow(frameProp.FindPropertyRelative("header"),
+                        new GUIContent("包头", "十六进制，直接敲 AA 55 或 AA55，不用换算十进制。"),
+                        "AA 55");
                     EditorGUILayout.PropertyField(frameProp.FindPropertyRelative("fixedTotalLength"), new GUIContent("固定总长", "大于 0 时直接按这个长度取帧，不再读长度字段。"));
                     using (new EditorGUI.DisabledScope(frameProp.FindPropertyRelative("fixedTotalLength").intValue > 0))
                     {
@@ -413,7 +448,8 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
         {
             if (System.IO.File.Exists(path))
             {
-                AssetDatabase.OpenAsset(AssetDatabase.LoadAssetAtPath<Object>(ToAssetPath(path)));
+                // 配置是 StreamingAssets 里的纯 JSON，不是 Unity 资源，交给系统默认程序打开即可；
+                // 走 AssetDatabase 会因为它不在 Assets 下刷出 Invalid AssetDatabase path 警告。
                 EditorUtility.OpenWithDefaultApp(path);
                 return;
             }
@@ -422,12 +458,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             if (!string.IsNullOrEmpty(directory)) EditorUtility.RevealInFinder(directory);
         }
 
-        private static string ToAssetPath(string fullPath)
-        {
-            var normalized = fullPath.Replace('\\', '/');
-            var index = normalized.IndexOf("/Assets/", System.StringComparison.Ordinal);
-            return index >= 0 ? normalized.Substring(index) : normalized;
-        }
+        // 已删除：配置是 StreamingAssets 下的纯 JSON，不需要转成 Assets 相对路径。
 
         // ------------------------------------------------------------ 日志与事件
 
@@ -493,7 +524,8 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             EditorGUILayout.LabelField("运行统计", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("接收", stats.BytesReceived + " 字节 / " + stats.FramesReceived + " 帧");
             EditorGUILayout.LabelField("发送", stats.BytesSent + " 字节 / " + stats.FramesSent + " 次");
-            EditorGUILayout.LabelField("丢弃", stats.DiscardedBytes + " 字节 · 溢出 " + stats.DroppedFrames + " 帧 · 校验失败 " + stats.ChecksumFailures);
+            EditorGUILayout.LabelField("丢弃",
+                stats.DiscardedFrames + " 帧 / " + stats.DiscardedBytes + " 字节 · 校验失败 " + stats.ChecksumFailures + " 帧 · 队列溢出 " + stats.DroppedFrames + " 帧");
             EditorGUILayout.LabelField("异常", stats.Faults + " 次");
         }
 

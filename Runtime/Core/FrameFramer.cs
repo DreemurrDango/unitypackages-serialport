@@ -35,6 +35,8 @@ namespace DreemurrStudio.SerialPortSystem.Core
         public long DiscardedBytes { get; private set; }
         /// <summary>校验失败的帧数。</summary>
         public long ChecksumFailures { get; private set; }
+        /// <summary>被整帧丢弃的数量（校验失败且不保留、残留半帧作废等）。</summary>
+        public long DiscardedFrames { get; private set; }
         /// <summary>当前尚未凑成整帧的残留字节数。</summary>
         public int PendingBytes => _pendingCount;
         /// <summary>已输出的帧数。</summary>
@@ -45,6 +47,7 @@ namespace DreemurrStudio.SerialPortSystem.Core
             _pendingCount = 0;
             _sequence = 0;
             DiscardedBytes = 0;
+            DiscardedFrames = 0;
             ChecksumFailures = 0;
         }
 
@@ -61,9 +64,10 @@ namespace DreemurrStudio.SerialPortSystem.Core
             if (_config.mode == FrameMode.Raw)
             {
                 // Raw 模式下每次读取到的一段就是一帧，不做拼接。
+                // 配了校验码就照常校验：否则「设置了 CRC 却什么都通过」会让人以为校验生效了。
                 var copy = new byte[count];
                 Buffer.BlockCopy(data, offset, copy, 0, count);
-                Emit(copy, 0, count, timestampTicks, output, validate: false);
+                Emit(copy, 0, count, timestampTicks, output, validate: _config.checksum != ChecksumKind.None);
                 return;
             }
 
@@ -73,6 +77,7 @@ namespace DreemurrStudio.SerialPortSystem.Core
             {
                 // 缓冲失控：整段丢弃并重新同步，避免无限增长。
                 DiscardedBytes += _pendingCount;
+                DiscardedFrames++;
                 _pendingCount = 0;
                 return;
             }
@@ -101,9 +106,10 @@ namespace DreemurrStudio.SerialPortSystem.Core
                 // 残留不是以包头开头时说明只是噪声尾巴，直接丢掉；
                 // 以包头开头、但长度字段说还差几个字节的，说明设备把一帧拆成了两次发送，
                 // 只要残留的帧头是完整的就按半帧交出去，交给业务侧按事件处理。
-                if (!StartsWithHeader()) 
+                if (!StartsWithHeader())
                 {
                     DiscardedBytes += _pendingCount;
+                    DiscardedFrames++;
                     _pendingCount = 0;
                     return;
                 }
@@ -280,7 +286,11 @@ namespace DreemurrStudio.SerialPortSystem.Core
             if (validate && !_validator.Validate(copy, 0, length))
             {
                 ChecksumFailures++;
-                if (!_config.keepInvalidFrames) return;
+                if (!_config.keepInvalidFrames)
+                {
+                    DiscardedFrames++;
+                    return;
+                }
             }
 
             _sequence++;

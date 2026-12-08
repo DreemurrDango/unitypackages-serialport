@@ -299,6 +299,16 @@ namespace DreemurrStudio.SerialPortSystem.Core
             Consume(data, data.Length);
         }
 
+        /// <summary>
+        /// 灌入「载荷 + 校验码」：先按当前配置追加校验码，再走 Inject 的同一条路径。
+        /// 界面上「追加对应校验码」勾选时用这个，和真实设备发出来的字节完全一致。
+        /// </summary>
+        public void InjectWithChecksum(byte[] payload, ChecksumKind kind, bool littleEndian = true)
+        {
+            if (payload == null || payload.Length == 0) return;
+            Inject(Checksums.Append(payload, kind, littleEndian));
+        }
+
         /// <summary>丢弃拆包缓存里尚未凑成整帧的字节（切换协议后清场用）。</summary>
         public void DiscardPending()
         {
@@ -387,10 +397,7 @@ namespace DreemurrStudio.SerialPortSystem.Core
                 lock (_framerSync)
                 {
                     _framer.Feed(buffer, 0, count, timestamp, frames);
-                    Statistics.AddDiscardedBytes((int)(_framer.DiscardedBytes - _discardedSnapshot));
-                    for (var i = _checksumSnapshot; i < _framer.ChecksumFailures; i++) Statistics.AddChecksumFailure();
-                    _discardedSnapshot = _framer.DiscardedBytes;
-                    _checksumSnapshot = _framer.ChecksumFailures;
+                    SettleFramerStatistics();
                 }
             }
             catch (Exception ex)
@@ -433,14 +440,11 @@ namespace DreemurrStudio.SerialPortSystem.Core
             var frames = new List<SerialFrame>(4);
             try
             {
-                long discarded;
                 lock (_framerSync)
                 {
                     _framer.Flush(_clock.ElapsedTicks, frames);
-                    discarded = _framer.DiscardedBytes - _discardedSnapshot;
-                    _discardedSnapshot = _framer.DiscardedBytes;
+                    SettleFramerStatistics();
                 }
-                if (discarded > 0) Statistics.AddDiscardedBytes((int)discarded);
             }
             catch (Exception ex)
             {
@@ -480,7 +484,13 @@ namespace DreemurrStudio.SerialPortSystem.Core
             var frames = new List<SerialFrame>(4);
             try
             {
-                lock (_framerSync) _framer.Flush(_clock.ElapsedTicks, frames);
+                lock (_framerSync)
+                {
+                    _framer.Flush(_clock.ElapsedTicks, frames);
+                    // 刷新也可能判定出残留作废（HeaderLength 下的噪声尾巴），
+                    // 这里必须同样结算一次，否则下一次 Feed 会把这段差值重复计入。
+                    SettleFramerStatistics();
+                }
             }
             catch (Exception ex)
             {
@@ -521,7 +531,28 @@ namespace DreemurrStudio.SerialPortSystem.Core
 
         private long _discardedSnapshot;
         private long _checksumSnapshot;
+        private long _discardedFrameSnapshot;
         private long _lastDataTicks;
+
+        /// <summary>
+        /// 把拆包器自上次结算以来的计数增量搬到链路的统计数据里。
+        /// 调用方必须已经持有 _framerSync。
+        /// </summary>
+        private void SettleFramerStatistics()
+        {
+            var discarded = _framer.DiscardedBytes - _discardedSnapshot;
+            if (discarded > 0) Statistics.AddDiscardedBytes((int)discarded);
+
+            var dropped = _framer.DiscardedFrames - _discardedFrameSnapshot;
+            if (dropped > 0) Statistics.AddDiscardedFrames((int)dropped);
+
+            var failures = _framer.ChecksumFailures - _checksumSnapshot;
+            if (failures > 0) Statistics.AddChecksumFailures((int)failures);
+
+            _discardedSnapshot = _framer.DiscardedBytes;
+            _discardedFrameSnapshot = _framer.DiscardedFrames;
+            _checksumSnapshot = _framer.ChecksumFailures;
+        }
 
         private void RebuildFramer()
         {
@@ -535,6 +566,7 @@ namespace DreemurrStudio.SerialPortSystem.Core
             {
                 _framer = new FrameFramer(FrameConfig, validator);
                 _discardedSnapshot = 0;
+                _discardedFrameSnapshot = 0;
                 _checksumSnapshot = 0;
             }
         }
@@ -545,6 +577,7 @@ namespace DreemurrStudio.SerialPortSystem.Core
             {
                 _framer.Reset();
                 _discardedSnapshot = 0;
+                _discardedFrameSnapshot = 0;
                 _checksumSnapshot = 0;
             }
         }

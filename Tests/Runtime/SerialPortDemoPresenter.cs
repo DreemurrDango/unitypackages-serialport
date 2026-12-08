@@ -12,7 +12,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
     /// 串口演示场景的界面驱动。
     ///
     /// 场景的定位是「拿真实设备来对齐协议」：左边是 SerialPortDevice 的配置面板（和检查器功能重合，
-    /// 但不含配置文件路径这类固定项），中间是接收区，右边是发送区，右下角是不插硬件也能验证数据处理的模拟接收。
+    /// 但不含配置文件路径这类固定项），中间是接收区，右边是发送区与模拟接收。
     /// 场景由 Tests/Editor/SerialPortDemoSceneBuilder.cs 生成。
     /// </summary>
     public class SerialPortDemoPresenter : MonoBehaviour
@@ -43,7 +43,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
         [Header("端口")]
         public TMP_Dropdown portDropdown;
         public Button refreshPortsButton;
-        public Toggle autoNameToggle;
+        public RectTransform namePatternRow;
         public TMP_InputField namePatternInput;
         public TMP_Dropdown baudDropdown;
         public TMP_Dropdown dataBitsDropdown;
@@ -69,7 +69,11 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
         [Header("事件表")]
         public TMP_InputField eventStartInput;
         public TMP_InputField eventLengthInput;
-        public TMP_Text eventRulesText;
+        public RectTransform eventListContent;
+        public GameObject eventRuleRowTemplate;
+        public Button eventAddButton;
+        public Button eventClearButton;
+        public TMP_Text eventHintText;
 
         [Header("配置存取")]
         public Button saveConfigButton;
@@ -106,7 +110,10 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
 
         [Header("模拟接收")]
         public TMP_InputField simulateInput;
+        public Toggle simulateChecksumToggle;
         public Button simulateButton;
+        public Toggle simulateAutoToggle;
+        public TMP_InputField simulateAutoIntervalInput;
         public TMP_Text simulateHintText;
         public Button regenerateSamplesButton;
         public TMP_Text[] sampleTexts = new TMP_Text[3];
@@ -115,15 +122,19 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
 
         private readonly List<LogEntry> _entries = new List<LogEntry>(MaxLogLines);
         private readonly List<TMP_Text> _lines = new List<TMP_Text>();
+        private readonly List<GameObject> _ruleRows = new List<GameObject>();
         private readonly FrameSample[] _samples = new FrameSample[3];
 
         private bool _suppressCallbacks;
+        private bool _suppressRuleCallbacks;
         private bool _simulateEdited;
-        private bool _followTail = true;
+
         private float _nextRefresh;
         private float _nextAutoSend;
+        private float _nextSimulate;
         private int _sentCount;
         private long _sentBytes;
+        private int _eventCount;
         private string _lastSentHex = string.Empty;
 
         public SerialPortDevice Device => device;
@@ -144,6 +155,8 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             if (simulateButton != null) simulateButton.onClick.AddListener(SimulateOnce);
             if (simulateInput != null) simulateInput.onValueChanged.AddListener(_ => _simulateEdited = true);
             if (regenerateSamplesButton != null) regenerateSamplesButton.onClick.AddListener(GenerateSamples);
+            if (eventAddButton != null) eventAddButton.onClick.AddListener(AddRule);
+            if (eventClearButton != null) eventClearButton.onClick.AddListener(ClearRules);
 
             BindPortControls();
             BindFrameControls();
@@ -183,6 +196,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
         private void Update()
         {
             if (Time.unscaledTime >= _nextAutoSend) AutoSendTick();
+            if (Time.unscaledTime >= _nextSimulate) SimulateTick();
             if (Time.unscaledTime < _nextRefresh) return;
 
             _nextRefresh = Time.unscaledTime + 0.2f;
@@ -215,8 +229,11 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             if (dataBitsDropdown != null) dataBitsDropdown.onValueChanged.AddListener(_ => ApplyPortSettings());
             if (parityDropdown != null) parityDropdown.onValueChanged.AddListener(_ => ApplyPortSettings());
             if (stopBitsDropdown != null) stopBitsDropdown.onValueChanged.AddListener(_ => ApplyPortSettings());
-            if (portDropdown != null) portDropdown.onValueChanged.AddListener(_ => ApplyPortSettings());
-            if (autoNameToggle != null) autoNameToggle.onValueChanged.AddListener(_ => ApplyPortSettings());
+            if (portDropdown != null) portDropdown.onValueChanged.AddListener(_ =>
+            {
+                RefreshNamePatternRow();
+                ApplyPortSettings();
+            });
             if (namePatternInput != null) namePatternInput.onEndEdit.AddListener(_ => ApplyPortSettings());
         }
 
@@ -243,13 +260,18 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             {
                 var settings = device.Settings;
                 RefreshPortChoices();
-                if (portDropdown != null) portDropdown.SetValueWithoutNotify(IndexOf(portDropdown.options, settings.portName));
+                if (portDropdown != null)
+                {
+                    var autoMode = device.NameMode == SerialPortNameMode.AutoByPattern;
+                    var index = autoMode ? 0 : IndexOf(portDropdown.options, settings.portName);
+                    portDropdown.SetValueWithoutNotify(index);
+                }
+
+                if (namePatternInput != null) namePatternInput.SetTextWithoutNotify(device.NamePattern ?? string.Empty);
                 if (baudDropdown != null) baudDropdown.SetValueWithoutNotify(IndexOf(baudDropdown.options, settings.baudRate.ToString()));
                 if (dataBitsDropdown != null) dataBitsDropdown.SetValueWithoutNotify(Mathf.Clamp(settings.dataBits - 5, 0, 3));
                 if (parityDropdown != null) parityDropdown.SetValueWithoutNotify((int)settings.parity);
                 if (stopBitsDropdown != null) stopBitsDropdown.SetValueWithoutNotify((int)settings.stopBits);
-                if (autoNameToggle != null) autoNameToggle.SetIsOnWithoutNotify(device.NameMode == SerialPortNameMode.AutoByPattern);
-                if (namePatternInput != null) namePatternInput.SetTextWithoutNotify(device.NamePattern ?? string.Empty);
 
                 var frame = device.FrameConfig;
                 if (frameModeDropdown != null) frameModeDropdown.SetValueWithoutNotify((int)frame.mode);
@@ -262,44 +284,29 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
                 var table = device.EventTable;
                 if (eventStartInput != null) eventStartInput.SetTextWithoutNotify(table.startIndex.ToString());
                 if (eventLengthInput != null) eventLengthInput.SetTextWithoutNotify(table.codeLength.ToString());
-                RefreshEventRulesText();
-                UpdateFrameFieldVisibility();
             }
             finally
             {
                 _suppressCallbacks = false;
             }
 
+            RefreshNamePatternRow();
+            UpdateFrameFieldVisibility();
+            RebuildRuleRows();
             RefreshStatus();
         }
 
-        private void RefreshEventRulesText()
+        /// <summary>只有选到「自动匹配」时正则才有意义，别的选项下灰掉，避免让人以为填了就生效。</summary>
+        private void RefreshNamePatternRow()
         {
-            if (eventRulesText == null) return;
-            if (device == null || device.EventTable == null)
+            var auto = portDropdown != null && portDropdown.value == 0;
+            if (namePatternRow != null) namePatternRow.gameObject.SetActive(true);
+            if (namePatternInput != null)
             {
-                eventRulesText.text = "（未配置事件表）";
-                return;
+                namePatternInput.interactable = auto && !(device != null && device.IsOpen);
+                var text = namePatternInput.textComponent;
+                if (text != null) text.color = auto ? new Color(0.91f, 0.93f, 0.97f) : new Color(0.47f, 0.51f, 0.60f);
             }
-
-            var table = device.EventTable;
-            var builder = new StringBuilder();
-            builder.Append("窗口 ").Append(table.startIndex >= 0 ? "第 " + table.startIndex + " 位" : "倒数第 " + -table.startIndex + " 位")
-                .Append(" · ").Append(table.codeLength).Append(" 字节\n");
-            if (table.rules == null || table.rules.Count == 0)
-            {
-                builder.Append("还没有事件。在 SerialPortDevice 的检查器里添加。");
-            }
-            else
-            {
-                for (var i = 0; i < table.rules.Count; i++)
-                {
-                    var rule = table.rules[i];
-                    if (rule == null) continue;
-                    builder.Append(rule.name).Append("  <-  ").Append(rule.NormalizedCode).Append('\n');
-                }
-            }
-            eventRulesText.text = builder.ToString().TrimEnd('\n');
         }
 
         private void RefreshStatus()
@@ -341,11 +348,12 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             if (discardText != null)
             {
                 discardText.text = stats == null
-                    ? "丢弃 0 B"
-                    : "丢弃 " + stats.DiscardedBytes + " B · 溢出 " + stats.DroppedFrames + " 帧 · 校验失败 " + stats.ChecksumFailures + " · 故障 " + stats.Faults;
+                    ? "丢弃 0 帧"
+                    : "丢弃 " + stats.DiscardedFrames + " 帧 / " + stats.DiscardedBytes + " B"
+                      + "   ·   校验失败 " + stats.ChecksumFailures + " 帧"
+                      + "   ·   队列溢出 " + stats.DroppedFrames + " 帧"
+                      + "   ·   故障 " + stats.Faults;
             }
-
-            if (filterConnection != null) filterConnection.transform.parent.gameObject.SetActive(true);
         }
 
         private void SetPortControlsInteractable(bool interactable)
@@ -355,8 +363,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             if (dataBitsDropdown != null) dataBitsDropdown.interactable = interactable;
             if (parityDropdown != null) parityDropdown.interactable = interactable;
             if (stopBitsDropdown != null) stopBitsDropdown.interactable = interactable;
-            if (autoNameToggle != null) autoNameToggle.interactable = interactable;
-            if (namePatternInput != null) namePatternInput.interactable = interactable;
+            if (namePatternInput != null) namePatternInput.interactable = interactable && portDropdown != null && portDropdown.value == 0;
         }
 
         // ------------------------------------------------------------ 配置应用
@@ -369,9 +376,11 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             options.AddRange(ports);
             options.Add("（手动输入）");
 
+            var previous = portDropdown.value;
             _suppressCallbacks = true;
             portDropdown.ClearOptions();
             portDropdown.AddOptions(options);
+            if (previous >= 0 && previous < options.Count) portDropdown.SetValueWithoutNotify(previous);
             _suppressCallbacks = false;
         }
 
@@ -386,8 +395,10 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             }
 
             var settings = device.Settings;
-            var auto = autoNameToggle != null && autoNameToggle.isOn;
-            var pattern = namePatternInput != null ? namePatternInput.text : "COM[2-9]";
+            var auto = portDropdown != null && portDropdown.value == 0;
+            var pattern = namePatternInput != null && !string.IsNullOrWhiteSpace(namePatternInput.text)
+                ? namePatternInput.text
+                : device.NamePattern;
             device.SetPortNameMode(auto ? SerialPortNameMode.AutoByPattern : SerialPortNameMode.Fixed, pattern);
 
             if (!auto && portDropdown != null)
@@ -402,6 +413,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             if (stopBitsDropdown != null) settings.stopBits = (SerialStopBits)stopBitsDropdown.value;
 
             device.Rebuild();
+            RefreshNamePatternRow();
             RefreshStatus();
         }
 
@@ -436,9 +448,8 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             if (!frame.Validate(out error)) Push(LogKind.Error, "拆包配置不合法：" + error);
             else device.ApplyFrameConfig();
 
-            if (!table.Validate(out error)) Push(LogKind.Error, "事件表不合法：" + error);
-
-            RefreshEventRulesText();
+            // 事件表改了长度之后，旧的事件码可能立刻变成非法，列表要重建一遍才能把提示刷新出来。
+            RebuildRuleRows();
             UpdateFrameFieldVisibility();
             GenerateSamples();
         }
@@ -460,12 +471,25 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             {
                 device.Close();
                 Push(LogKind.Connection, "已关闭 " + device.Settings.portName);
+                RefreshStatus();
                 return;
             }
 
             ApplyPortSettings();
-            if (device.Open()) Push(LogKind.Connection, "已连接 " + device.Settings.FormatDescription());
-            else Push(LogKind.Error, "打开 " + device.Settings.portName + " 失败，检查端口是否被占用");
+            if (device.Open())
+            {
+                Push(LogKind.Connection, "已连接 " + device.Settings.FormatDescription());
+            }
+            else
+            {
+                var error = string.Empty;
+                if (device.NameMode == SerialPortNameMode.AutoByPattern)
+                {
+                    device.ResolvePortName(out error);
+                }
+
+                Push(LogKind.Error, "打开 " + device.Settings.portName + " 失败" + (string.IsNullOrEmpty(error) ? "，检查端口是否被占用" : "：" + error));
+            }
             RefreshStatus();
         }
 
@@ -491,12 +515,167 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             }
         }
 
+        // ------------------------------------------------------------ 事件表编辑
+
+        private void RebuildRuleRows()
+        {
+            for (var i = 0; i < _ruleRows.Count; i++)
+            {
+                if (_ruleRows[i] != null) Destroy(_ruleRows[i]);
+            }
+            _ruleRows.Clear();
+
+            var table = device != null ? device.EventTable : null;
+            if (eventRuleRowTemplate != null && eventListContent != null && table != null && table.rules != null)
+            {
+                for (var i = 0; i < table.rules.Count; i++)
+                {
+                    var rule = table.rules[i];
+                    if (rule == null) continue;
+
+                    var index = i;
+                    var row = Instantiate(eventRuleRowTemplate, eventListContent);
+                    row.SetActive(true);
+
+                    var label = row.transform.Find("Index")?.GetComponent<TMP_Text>();
+                    if (label != null) label.text = (i + 1).ToString();
+
+                    var nameField = row.transform.Find("Name")?.GetComponent<TMP_InputField>();
+                    if (nameField != null)
+                    {
+                        nameField.SetTextWithoutNotify(rule.name);
+                        nameField.onEndEdit.AddListener(value => OnRuleNameChanged(index, value));
+                    }
+
+                    var codeField = row.transform.Find("Code")?.GetComponent<TMP_InputField>();
+                    if (codeField != null)
+                    {
+                        codeField.SetTextWithoutNotify(rule.code);
+                        codeField.onEndEdit.AddListener(value => OnRuleCodeChanged(index, value));
+                    }
+
+                    var delete = row.transform.Find("Delete")?.GetComponent<Button>();
+                    if (delete != null) delete.onClick.AddListener(() => RemoveRule(index));
+
+                    UpdateRuleRowHint(row.transform.Find("Hint")?.GetComponent<TMP_Text>(), rule, table.codeLength);
+                    _ruleRows.Add(row);
+                }
+            }
+
+            RefreshEventHint();
+        }
+
+        private void OnRuleNameChanged(int index, string value)
+        {
+            if (_suppressRuleCallbacks) return;
+            var table = device != null ? device.EventTable : null;
+            if (table == null || index < 0 || index >= table.rules.Count) return;
+            table.rules[index].name = value;
+            RefreshEventHint();
+            GenerateSamples();
+        }
+
+        private void OnRuleCodeChanged(int index, string value)
+        {
+            if (_suppressRuleCallbacks) return;
+            var table = device != null ? device.EventTable : null;
+            if (table == null || index < 0 || index >= table.rules.Count) return;
+            table.rules[index].code = value;
+
+            var row = index < _ruleRows.Count ? _ruleRows[index] : null;
+            if (row != null) UpdateRuleRowHint(row.transform.Find("Hint")?.GetComponent<TMP_Text>(), table.rules[index], table.codeLength);
+            RefreshEventHint();
+            GenerateSamples();
+        }
+
+        private static void UpdateRuleRowHint(TMP_Text hint, SerialEventRule rule, int codeLength)
+        {
+            if (hint == null) return;
+            if (!SerialEventRule.TryGetCodeStatic(rule.code, out var bytes, out var error))
+            {
+                hint.text = "非法十六进制";
+                hint.color = new Color(0.95f, 0.45f, 0.37f);
+                return;
+            }
+
+            if (bytes.Length != codeLength)
+            {
+                hint.text = "需要 " + codeLength + " 字节";
+                hint.color = new Color(0.98f, 0.71f, 0.28f);
+                return;
+            }
+
+            hint.text = SerialConvert.BytesToHex(bytes, 0, bytes.Length);
+            hint.color = new Color(0.47f, 0.51f, 0.60f);
+        }
+
+        private void RefreshEventHint()
+        {
+            if (eventHintText == null) return;
+            var table = device != null ? device.EventTable : null;
+            if (table == null)
+            {
+                eventHintText.text = "（未配置事件表）";
+                eventHintText.color = new Color(0.47f, 0.51f, 0.60f);
+                return;
+            }
+
+            if (!table.Validate(out var error))
+            {
+                eventHintText.text = error;
+                eventHintText.color = new Color(0.95f, 0.45f, 0.37f);
+                return;
+            }
+
+            var window = table.startIndex >= 0 ? "第 " + table.startIndex + " 位" : "倒数第 " + -table.startIndex + " 位";
+            eventHintText.text = "共 " + table.rules.Count + " 条 · 取值窗口 " + window + " · " + table.codeLength + " 字节";
+            eventHintText.color = new Color(0.47f, 0.51f, 0.60f);
+        }
+
+        private void AddRule()
+        {
+            var table = device != null ? device.EventTable : null;
+            if (table == null) return;
+            if (table.rules == null) table.rules = new List<SerialEventRule>();
+
+            var builder = new StringBuilder();
+            for (var i = 0; i < Mathf.Max(1, table.codeLength); i++)
+            {
+                if (i > 0) builder.Append(' ');
+                builder.Append(i == 0 ? "A0" : "00");
+            }
+
+            table.rules.Add(new SerialEventRule("事件 " + (table.rules.Count + 1), builder.ToString()));
+            RebuildRuleRows();
+            GenerateSamples();
+            Push(LogKind.Connection, "已添加事件，改完事件名和事件码即可生效（不需要重新打开串口）");
+        }
+
+        private void RemoveRule(int index)
+        {
+            var table = device != null ? device.EventTable : null;
+            if (table == null || index < 0 || index >= table.rules.Count) return;
+            table.rules.RemoveAt(index);
+            RebuildRuleRows();
+            GenerateSamples();
+        }
+
+        private void ClearRules()
+        {
+            var table = device != null ? device.EventTable : null;
+            if (table == null || table.rules == null) return;
+            table.rules.Clear();
+            RebuildRuleRows();
+            GenerateSamples();
+        }
+
         // ------------------------------------------------------------ 接收
 
         private void OnFrame(SerialFrame frame) => Push(LogKind.Frame, "收到" + frame.Length + "B HEX数据:" + frame.ToHex());
 
         private void OnEvent(string name, SerialFrame frame)
         {
+            _eventCount++;
             Push(LogKind.Event, "事件 " + name + " <- " + frame.ToHex());
         }
 
@@ -532,6 +711,10 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
                 if (oldest != null) Destroy(oldest.gameObject);
             }
 
+            // 先记下「加这行之前用户是不是贴着底」，贴在底才继续跟着滚，
+            // 否则翻历史的时候会被新消息一把拽回底部。
+            var follow = IsLogAtBottom();
+
             var line = Instantiate(logLineTemplate, logContent);
             line.gameObject.SetActive(true);
             line.text = entry.Text;
@@ -544,9 +727,14 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
                         : new Color(0.88f, 0.92f, 0.97f);
             _lines.Add(line);
 
-            if (_followTail) _followTail = true;
             Canvas.ForceUpdateCanvases();
-            if (logScroll != null) logScroll.verticalNormalizedPosition = 0f;
+            if (follow && logScroll != null) logScroll.verticalNormalizedPosition = 0f;
+        }
+
+        /// <summary>日志视窗是否已经贴着底部（新建的空视窗也算贴底）。</summary>
+        private bool IsLogAtBottom()
+        {
+            return logScroll == null || logScroll.verticalNormalizedPosition <= 0.02f;
         }
 
         private void RepaintLog()
@@ -571,6 +759,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             device?.Statistics?.Reset();
             _sentCount = 0;
             _sentBytes = 0;
+            _eventCount = 0;
             RefreshStatus();
         }
 
@@ -626,42 +815,87 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
 
         // ------------------------------------------------------------ 模拟接收
 
+        private void SimulateTick()
+        {
+            if (simulateAutoToggle == null || !simulateAutoToggle.isOn) return;
+
+            var interval = 1f;
+            if (simulateAutoIntervalInput != null) float.TryParse(simulateAutoIntervalInput.text, out interval);
+            interval = Mathf.Clamp(interval, 0.05f, 60f);
+
+            _nextSimulate = Time.unscaledTime + interval;
+            SimulateOnce();
+        }
+
         private void SimulateOnce()
         {
             if (device == null || simulateInput == null) return;
 
-            // 没开串口时 Statistics 还是 null（链路尚未建立），先让链路就位再取基准值。
-            device.FlushPendingInput();
+            // 不开串口也要有统计可看：Statistics 在链路建立之前是 null，先建一次再取基准。
+            device.DiscardPendingInput();
             var stats = device.Statistics;
             var framesBefore = stats != null ? stats.FramesReceived : 0L;
-            var discardedBefore = stats != null ? stats.DiscardedBytes : 0L;
+            var discardedFramesBefore = stats != null ? stats.DiscardedFrames : 0L;
+            var discardedBytesBefore = stats != null ? stats.DiscardedBytes : 0L;
+            var checksumBefore = stats != null ? stats.ChecksumFailures : 0L;
+            var eventsBefore = _eventCount;
 
-            // 走的是 InjectHex：拆包 → 校验 → 帧队列 → 事件派发，和真机完全同一条路径。
-            if (!device.InjectHex(simulateInput.text, out var error))
+            var withChecksum = simulateChecksumToggle != null && simulateChecksumToggle.isOn;
+            var ok = withChecksum
+                ? device.InjectHexWithChecksum(simulateInput.text, out var error)
+                : device.InjectHex(simulateInput.text, out error);
+
+            if (!ok)
             {
-                Push(LogKind.Error, "模拟数据不是合法的十六进制：" + error);
+                Push(LogKind.Error, "模拟数据注入失败：" + error);
+                if (simulateHintText != null) simulateHintText.text = "注入失败：" + error;
                 return;
             }
 
-            // 不开串口时 Update 里没有链路在跑，这里手动把缓冲残留推一次。
-            device.FlushPendingInput();
+            // 帧还在队列里，立刻泵一次才能看到回调；真机由 Update 定期泵，走的是同一条路。
+            device.Pump();
 
+            stats = device.Statistics;
             var frames = (stats != null ? stats.FramesReceived : 0L) - framesBefore;
-            var discarded = (stats != null ? stats.DiscardedBytes : 0L) - discardedBefore;
+            var discardedFrames = (stats != null ? stats.DiscardedFrames : 0L) - discardedFramesBefore;
+            var discardedBytes = (stats != null ? stats.DiscardedBytes : 0L) - discardedBytesBefore;
+            var checksumFailures = (stats != null ? stats.ChecksumFailures : 0L) - checksumBefore;
+            var events = _eventCount - eventsBefore;
             var injected = simulateInput.text.Trim();
 
-            if (frames <= 0)
+            BuildSimulateResult(injected, withChecksum, frames, discardedFrames, discardedBytes, checksumFailures, events);
+        }
+
+        private void BuildSimulateResult(string injected, bool withChecksum, long frames, long discardedFrames,
+            long discardedBytes, long checksumFailures, int events)
+        {
+            string verdict;
+            // 校验失败的帧会被直接丢掉、不进 FramesReceived，所以先判断校验失败，
+            // 否则会误报成「没有拆出整帧，包头不对」。
+            if (checksumFailures > 0)
             {
-                var reason = DescribeNoFrameReason(injected, discarded);
-                Push(LogKind.Error, "模拟数据没有拆出整帧：" + reason + "（" + injected + "）");
-                if (simulateHintText != null)
-                    simulateHintText.text = "未拆出整帧 · " + reason + "\n点「重新生成」可以拿一条符合当前配置的数据。";
-                return;
+                verdict = "拆出 " + (frames + checksumFailures) + " 帧，其中 " + checksumFailures + " 帧校验失败被丢弃（校验码不对）";
             }
+            else if (frames <= 0)
+            {
+                verdict = "没有拆出整帧：" + DescribeNoFrameReason(injected, discardedFrames + discardedBytes);
+            }
+            else if (events > 0)
+            {
+                verdict = "拆出 " + frames + " 帧，触发 " + events + " 条事件";
+            }
+            else
+            {
+                verdict = "拆出 " + frames + " 帧，不触发事件（只当数据帧）";
+            }
+
+            var detail = withChecksum ? "（已按当前配置追加校验码后再注入）" : string.Empty;
+            Push(discardedFrames > 0 || frames <= 0 ? LogKind.Error : LogKind.Connection, "模拟接收 " + injected + " → " + verdict + detail);
 
             if (simulateHintText != null)
             {
-                simulateHintText.text = "已注入 " + injected + "，拆出 " + frames + " 帧" + (discarded > 0 ? "，丢弃 " + discarded + " B" : string.Empty);
+                simulateHintText.text = verdict + (discardedFrames > 0 ? "\n丢弃 " + discardedFrames + " 帧" : string.Empty)
+                                          + "\n实际注入：" + injected + detail;
             }
         }
 
@@ -732,7 +966,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             {
                 text.text = sample.IsEmpty
                     ? "（当前配置造不出这一类数据）"
-                    : SerialFrameFactory.Describe(sample.Kind) + "  ·  " + sample.Hex;
+                    : SerialFrameFactory.Describe(sample.Kind) + "\n" + sample.Hex;
             }
 
             if (sampleCopyButtons != null && index < sampleCopyButtons.Length && sampleCopyButtons[index] != null)
@@ -751,7 +985,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             var sample = _samples[index];
             if (sample.IsEmpty) return;
             GUIUtility.systemCopyBuffer = sample.Hex;
-            Push(LogKind.Connection, "已复制：" + sample.Hex);
+            Push(LogKind.Connection, "已复制到剪贴板：" + sample.Hex);
         }
 
         private static int IndexOf(List<TMP_Dropdown.OptionData> options, string text)

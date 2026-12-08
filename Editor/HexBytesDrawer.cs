@@ -63,7 +63,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             }
         }
 
-        private static string ToHex(byte[] data)
+        internal static string ToHex(byte[] data)
         {
             if (data == null || data.Length == 0) return string.Empty;
             var parts = new string[data.Length];
@@ -71,7 +71,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             return string.Join(" ", parts);
         }
 
-        private static bool TryParse(string text, out byte[] bytes, out string error)
+        internal static bool TryParse(string text, out byte[] bytes, out string error)
         {
             bytes = Array.Empty<byte>();
             error = null;
@@ -108,7 +108,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
         private static int HexValue(char c) =>
             c <= '9' ? c - '0' : (c <= 'F' ? c - 'A' + 10 : c - 'a' + 10);
 
-        private static byte[] ReadBytes(SerializedProperty array)
+        internal static byte[] ReadBytes(SerializedProperty array)
         {
             var result = new byte[array.arraySize];
             for (var i = 0; i < result.Length; i++)
@@ -118,7 +118,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             return result;
         }
 
-        private static void WriteBytes(SerializedProperty array, byte[] bytes)
+        internal static void WriteBytes(SerializedProperty array, byte[] bytes)
         {
             array.arraySize = bytes.Length;
             for (var i = 0; i < bytes.Length; i++)

@@ -32,29 +32,24 @@ namespace DreemurrStudio.SerialPortSystem
         private const string DefaultPortPattern = "COM[2-9]";
         private const string FallbackConfigName = "SerialPortDevice";
 
-        [Header("连接参数")]
         [Tooltip("串口参数：端口名、波特率、数据位、校验位、停止位。端口名填 COM7 这样的名字。")]
         [SerializeField] private SerialPortSettings settings = new SerialPortSettings();
 
-        [Header("端口名解析")]
         [Tooltip("固定：始终使用上面填的端口名。\n自动：从本机可用串口里按下面的规则挑一个（默认 COM2~COM9），适合把配置拷到另一台机器、串口号变化的情况。")]
         [SerializeField] private SerialPortNameMode nameMode = SerialPortNameMode.Fixed;
 
         [Tooltip("端口名自动模式的匹配规则，.NET 正则、忽略大小写。\n默认 COM[2-9] 匹配 COM2~COM9；要匹配到 COM10 及以上可以写 COM\\d+。")]
         [SerializeField] private string namePattern = DefaultPortPattern;
 
-        [Header("拆包与校验")]
         [Tooltip("怎么把字节流切成帧：原始（读到什么就是什么）/ 分隔符 / 固定长度 / 包头+长度字段。\n高频量表设备选「包头+长度字段」，事件型设备（A0、FF）选原始即可。")]
         [SerializeField] private FrameConfig frameConfig = new FrameConfig();
 
-        [Header("配置文件")]
         [Tooltip("勾选后，OnEnable 时先读取 StreamingAssets/Configs/ComConfigs 下的配置文件；文件存在时以文件里的参数为准。\n换机器、串口号变了，只要改 JSON 即可，不必重新打包。")]
         [SerializeField] private bool loadConfigOnEnable = true;
 
         [Tooltip("配置文件名（不含路径与 .json 扩展名）。\n留空 = 用本 GameObject 的名字，跟着物体改名走，换端口号不会读错配置。\n填了就固定用这个名字。")]
         [SerializeField] private string configFileName = "";
 
-        [Header("运行行为")]
         [Tooltip("OnEnable 时自动打开串口。")]
         [SerializeField] private bool autoOpen = true;
 
@@ -64,11 +59,9 @@ namespace DreemurrStudio.SerialPortSystem
         [Tooltip("帧队列上限。主线程卡顿时溢出的最旧帧会被丢弃，并计入统计的「溢出」。")]
         [SerializeField] private int queueCapacity = 4096;
 
-        [Header("事件")]
         [Tooltip("事件表：先按「开始位 + 长度」从帧里截出事件码窗口，再和每条事件的十六进制码比对。\n按钮类设备发 A0、A1：开始位 0、长度 1。读卡器把标记放在数据中间：开始位填那个字节的位置。")]
         [SerializeField] private SerialEventTable eventTable = new SerialEventTable();
 
-        [Header("日志")]
         [Tooltip("打开/关闭串口时打一条 Log。")]
         [SerializeField] private bool logConnection = true;
 
@@ -81,7 +74,6 @@ namespace DreemurrStudio.SerialPortSystem
         [Tooltip("读写异常、打开失败时打 LogError。建议保持勾选，否则串口打不开时只能看到「没有数据」。")]
         [SerializeField] private bool logErrors = true;
 
-        [Header("UnityEvent")]
         [Tooltip("（十六进制帧内容）每收到一帧都会触发，不管有没有命中事件。\n灯控这类整帧交给下游自己解析的协议靠它。")]
         [SerializeField] private UnityEvent<string> onFrame = new UnityEvent<string>();
 
@@ -146,15 +138,26 @@ namespace DreemurrStudio.SerialPortSystem
             _link = null;
         }
 
-        private void Update()
+        private void Update() => Pump();
+
+        /// <summary>
+        /// 立刻把队列里的帧取出来派发，不等下一帧的 Update。
+        /// 返回本次派发的帧数。
+        ///
+        /// 模拟接收需要它：往链路里灌字节之后帧还在队列里排队，
+        /// 不主动泵一次就拿不到回调，界面上会看起来「什么都没发生」。
+        /// 真实读取走的是同一条路，只是由 Update 定期泵。
+        /// </summary>
+        public int Pump()
         {
-            if (_link == null) return;
+            if (_link == null) return 0;
 
             // 一次取一批（高频场景比逐帧取便宜），再逐帧做事件匹配与派发。
             var count = _link.Drain(_dispatchBuffer, maxFramesPerUpdate);
-            if (count <= 0) return;
+            if (count <= 0) return 0;
 
             for (var i = 0; i < _dispatchBuffer.Count; i++) Dispatch(_dispatchBuffer[i]);
+            return count;
         }
 
         /// <summary>
@@ -190,7 +193,10 @@ namespace DreemurrStudio.SerialPortSystem
             }
             catch (Exception ex)
             {
-                error = "端口名匹配规则无效：" + ex.Message;
+                // 字符类只能列单字符，写 COM[6-20] 会被当成 6/2/0 三个字符并报区间反了，
+                // 顺手把正确写法提示出来，省得使用者去翻正则手册。
+                error = "端口名匹配规则无效：" + ex.Message
+                        + "。正则的方括号只匹配单个字符，表示数值区间要写成 COM([6-9]|1[0-9]|20) 这种形式";
                 return false;
             }
 
@@ -325,6 +331,30 @@ namespace DreemurrStudio.SerialPortSystem
         {
             EnsureLink();
             _link.Inject(data);
+        }
+
+        /// <summary>
+        /// 模拟接收：先按当前拆包配置给载荷补上校验码，再走 Inject 的同一条路径。
+        /// 勾选「追加对应校验码」时用它，模拟出来的字节和真实设备发出来的完全一致。
+        /// </summary>
+        public bool InjectHexWithChecksum(string hex, out string error)
+        {
+            if (frameConfig.checksum == ChecksumKind.None)
+            {
+                error = "当前拆包配置没有选校验码，无法追加";
+                return false;
+            }
+
+            if (!SerialConvert.TryHexToBytes(hex, out var payload, out error)) return false;
+            if (payload.Length == 0)
+            {
+                error = "十六进制内容为空";
+                return false;
+            }
+
+            EnsureLink();
+            _link.InjectWithChecksum(payload, frameConfig.checksum, frameConfig.checksumLittleEndian);
+            return true;
         }
 
         /// <summary>

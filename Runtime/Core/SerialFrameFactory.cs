@@ -52,9 +52,8 @@ namespace DreemurrStudio.SerialPortSystem.Core
             if (HasUsableRule(table)) kinds.Add(FrameSampleKind.Event);
             kinds.Add(FrameSampleKind.NoEvent);
 
-            // 只有定长与包头模式会做校验（原始/分隔符模式不做校验），校验失败才有意义。
-            if (config.checksum != ChecksumKind.None &&
-                (config.mode == FrameMode.FixedLength || config.mode == FrameMode.HeaderLength))
+            // 分隔符模式的帧不带校验码（分隔符本身就是边界），其余三种模式配了校验码就会真的校验。
+            if (config.checksum != ChecksumKind.None && config.mode != FrameMode.Delimiter)
             {
                 kinds.Add(FrameSampleKind.ChecksumFailure);
             }

@@ -67,23 +67,21 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             Panel(root, "Background", 0f, 0f, 1920f, 1080f, Bg);
 
             Tmp(root, "Title", 60f, -22f, 900f, 34f, "串口通信演示", 26f, Text, FontStyles.Bold);
-            Tmp(root, "Subtitle", 60f, -58f, 1200f, 20f,
-                "左边调参 · 中间看数据 · 右下角不插硬件也能验证事件规则", 12f, Muted, FontStyles.Normal);
+            Tmp(root, "Subtitle", 60f, -58f, 1500f, 20f,
+                "左边调参 · 中间看数据 · 右边发送与模拟接收（不插硬件也能验证事件规则）", 12f, Muted, FontStyles.Normal);
 
             var presenterGo = new GameObject("SerialPortDemo");
             var presenter = presenterGo.AddComponent<SerialPortDemoPresenter>();
             var device = CreateDevice(presenterGo.transform, "SerialPortDevice", "COM7");
             presenter.device = device;
 
-            var deviceCard = Card(root, "DeviceCard", 60f, -80f, 600f, 764f, "01", "设备配置");
-            var receiveCard = Card(root, "ReceiveCard", 680f, -80f, 640f, 764f, "02", "接收区");
-            var sendCard = Card(root, "SendCard", 1340f, -80f, 520f, 764f, "03", "发送区");
-            var simulateCard = Card(root, "SimulateCard", 60f, -846f, 1800f, 224f, "04", "模拟接收与推荐用例");
+            var deviceCard = Card(root, "DeviceCard", 60f, -80f, 600f, 920f, "01", "设备配置");
+            var receiveCard = Card(root, "ReceiveCard", 680f, -80f, 640f, 920f, "02", "接收区");
+            var sendCard = Card(root, "SendCard", 1340f, -80f, 520f, 920f, "03", "发送 / 模拟接收");
 
             BuildDevicePanel(deviceCard, presenter, device);
             BuildReceivePanel(receiveCard, presenter);
             BuildSendPanel(sendCard, presenter);
-            BuildSimulatePanel(simulateCard, presenter);
 
             Directory.CreateDirectory(Path.GetDirectoryName(ScenePath) ?? ".");
             EditorSceneManager.SaveScene(scene, ScenePath, true);
@@ -101,15 +99,18 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             var fieldW = 300f;
 
             Label(card, "PortLabel", 24f, y, labelW, 34f, "串口号");
-            presenter.portDropdown = Dropdown(card, "PortDropdown", fieldX, y, fieldW, 34f, new[] { "COM7" });
+            presenter.portDropdown = Dropdown(card, "PortDropdown", fieldX, y, fieldW, 34f,
+                new[] { "（自动匹配）", "COM7", "（手动输入）" });
             presenter.refreshPortsButton = Button(card, "RefreshPorts", 462f, y, 114f, 34f, "刷新", CardLine);
             y -= 40f;
 
-            presenter.autoNameToggle = Toggle(card, "AutoName", fieldX, y, 300f, "自动匹配端口名");
-            y -= 34f;
-
-            Label(card, "PatternLabel", 24f, y, labelW, 32f, "匹配正则");
-            presenter.namePatternInput = Input(card, "NamePattern", fieldX, y, fieldW, 32f, "COM[2-9]");
+            // 正则只在「自动匹配」下才有意义，Presenter 会把非自动状态的输入框灰掉。
+            var patternRow = NewRow(card, "NamePatternRow", y);
+            Label(patternRow, "Label", 24f, 0f, labelW, 32f, "匹配正则");
+            presenter.namePatternInput = Input(patternRow, "NamePattern", fieldX, 0f, fieldW, 32f, "COM[2-9]");
+            Tmp(patternRow, "Hint", 462f, 0f, 114f, 32f, "如 COM(6|7|8)", 9f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+            presenter.namePatternRow = patternRow;
             y -= 40f;
 
             Label(card, "BaudLabel", 24f, y, labelW, 34f, "波特率");
@@ -126,32 +127,34 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
                 new[] { "无 (None)", "奇 (Odd)", "偶 (Even)", "标记 (Mark)", "空格 (Space)" });
             Label(card, "StopBitsLabel", 304f, y, 54f, 34f, "停止位");
             presenter.stopBitsDropdown = Dropdown(card, "StopBitsDropdown", 366f, y, 86f, 34f, new[] { "1", "1.5", "2" });
-            y -= 58f;
+            y -= 46f;
 
             presenter.openButton = Button(card, "OpenButton", 24f, y, 552f, 46f, "打开串口", Accent);
-            y -= 56f;
+            y -= 52f;
 
-            presenter.statusText = Tmp(card, "Status", 24f, y, 552f, 22f, "未连接", 14f, Dim, FontStyles.Bold);
-            y -= 24f;
+            presenter.statusText = Tmp(card, "Status", 24f, y, 552f, 22f, "未连接", 14f, Dim, FontStyles.Bold,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+            y -= 22f;
 
-            presenter.configPathText = Tmp(card, "ConfigPath", 24f, y, 552f, 18f, string.Empty, 10f, Dim, FontStyles.Normal);
+            presenter.configPathText = Tmp(card, "ConfigPath", 24f, y, 552f, 18f, string.Empty, 10f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
             presenter.configPathText.overflowMode = TextOverflowModes.Ellipsis;
-            y -= 24f;
+            y -= 26f;
 
             HLine(card, "SepA", 24f, y, 552f, 1f, CardLine);
-            y -= 14f;
+            y -= 12f;
 
             Label(card, "ModeLabel", 24f, y, labelW, 34f, "拆包模式");
             presenter.frameModeDropdown = Dropdown(card, "FrameModeDropdown", fieldX, y, fieldW, 34f,
                 new[] { "原始（读到什么就是什么）", "分隔符", "固定长度", "包头 + 长度字段" });
             presenter.frameModeDropdown.value = 3;
-            y -= 42f;
+            y -= 40f;
 
             // 三个模式专属行占用同一行位置，按当前模式显隐，避免面板里留一片空白。
             BuildDelimiterRow(card, presenter, labelW, fieldX, fieldW, y);
             BuildHeaderRow(card, presenter, labelW, fieldX, fieldW, y);
             BuildFixedLengthRow(card, presenter, labelW, fieldX, fieldW, y);
-            y -= 42f;
+            y -= 38f;
 
             Label(card, "ChecksumLabel", 24f, y, 92f, 34f, "校验码");
             presenter.checksumDropdown = Dropdown(card, "ChecksumDropdown", 124f, y, 160f, 34f,
@@ -160,36 +163,75 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             presenter.idleFlushInput = Input(card, "IdleFlushInput", 396f, y, 84f, 34f, "6000");
             Tmp(card, "IdleUnit", 486f, y, 30f, 34f, "ms", 12f, Dim, FontStyles.Normal,
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
-            y -= 42f;
+            y -= 34f;
 
             HLine(card, "SepB", 24f, y, 552f, 1f, CardLine);
             y -= 12f;
 
             Tmp(card, "EventTitle", 24f, y, 340f, 20f, "事件表", 12f, Amber, FontStyles.Bold);
-            y -= 24f;
+            y -= 22f;
 
             Label(card, "StartLabel", 24f, y, 56f, 32f, "开始位");
-            presenter.eventStartInput = Input(card, "EventStartInput", 84f, y, 62f, 32f, "0");
+            presenter.eventStartInput = Input(card, "EventStartInput", 84f, y, 62f, 32f, "3");
             Label(card, "LengthLabel", 158f, y, 52f, 32f, "长度");
             presenter.eventLengthInput = Input(card, "EventLengthInput", 214f, y, 56f, 32f, "1");
             Tmp(card, "StartHint", 282f, y, 294f, 32f,
                 "从 0 数；负数 = 倒数第几字节", 10f, Dim, FontStyles.Normal,
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
-            y -= 40f;
+            y -= 38f;
 
-            presenter.eventRulesText = Tmp(card, "EventRules", 24f, y, 552f, 110f, string.Empty, 11f, Text, FontStyles.Normal);
-            presenter.eventRulesText.textWrappingMode = TextWrappingModes.Normal;
-            presenter.eventRulesText.lineSpacing = 3f;
-            y -= 118f;
+            // 事件列表做成滚动视窗：条目多时不会把面板撑破，运行时可以逐条增删改。
+            var eventScroll = ScrollView(card, "EventScroll", 24f, y, 552f, 300f, out var eventContent);
+            presenter.eventListContent = eventContent;
+            presenter.eventRuleRowTemplate = RuleRow(eventContent);
+            y -= 310f;
+
+            presenter.eventHintText = Tmp(card, "EventHint", 24f, y, 552f, 18f, string.Empty, 10f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+            y -= 24f;
+
+            presenter.eventAddButton = Button(card, "EventAdd", 24f, y, 180f, 30f, "添加事件", CardLine);
+            presenter.eventClearButton = Button(card, "EventClear", 214f, y, 120f, 30f, "清空", CardLine);
+            Tmp(card, "EventTip", 344f, y, 232f, 30f, "改完即生效，无需重开串口", 9f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+            y -= 36f;
 
             HLine(card, "SepC", 24f, y, 552f, 1f, CardLine);
-            y -= 14f;
+            y -= 12f;
 
             presenter.saveConfigButton = Button(card, "SaveConfig", 24f, y, 180f, 38f, "保存配置", CardLine);
             presenter.loadConfigButton = Button(card, "LoadConfig", 214f, y, 180f, 38f, "重新载入", CardLine);
             Tmp(card, "SaveHint", 408f, y, 168f, 38f,
                 "运行时改完点保存才会落盘", 10f, Dim, FontStyles.Normal,
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+        }
+
+        /// <summary>事件列表里的一行：序号 / 事件名 / 事件码 / 提示 / 删除。运行时克隆它。</summary>
+        private static GameObject RuleRow(RectTransform content)
+        {
+            var go = new GameObject("EventRuleRow", typeof(RectTransform), typeof(LayoutElement));
+            var rt = go.GetComponent<RectTransform>();
+            rt.SetParent(content, false);
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.anchoredPosition = Vector2.zero;
+            rt.sizeDelta = new Vector2(0f, 36f);
+
+            var layout = go.GetComponent<LayoutElement>();
+            layout.minHeight = 36f;
+            layout.preferredHeight = 36f;
+
+            Tmp(rt, "Index", 4f, -2f, 20f, 32f, "1", 10f, Dim, FontStyles.Bold,
+                TextAlignmentOptions.Center, VerticalAlignmentOptions.Middle);
+            Input(rt, "Name", 28f, -2f, 196f, 32f, string.Empty);
+            Input(rt, "Code", 230f, -2f, 104f, 32f, string.Empty);
+            Tmp(rt, "Hint", 340f, -2f, 148f, 32f, string.Empty, 9f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+            Button(rt, "Delete", 494f, -2f, 32f, 32f, "删", CardLine);
+
+            go.SetActive(false);
+            return go;
         }
 
         private static void BuildDelimiterRow(RectTransform card, SerialPortDemoPresenter presenter,
@@ -235,11 +277,11 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             presenter.filterFrames = Toggle(card, "FilterFrames", 128f, y, 76f, "帧");
             presenter.filterEvents = Toggle(card, "FilterEvents", 212f, y, 96f, "事件");
             presenter.filterErrors = Toggle(card, "FilterErrors", 316f, y, 96f, "错误");
-            Tmp(card, "FilterHint", 420f, y, 156f, 30f, "按类型筛选", 10f, Dim, FontStyles.Normal,
+            Tmp(card, "FilterHint", 420f, y, 196f, 30f, "按类型筛选", 10f, Dim, FontStyles.Normal,
                 TextAlignmentOptions.Right, VerticalAlignmentOptions.Middle);
             y -= 40f;
 
-            presenter.logScroll = ScrollView(card, "LogScroll", 24f, y, 592f, 520f, out var logContent);
+            presenter.logScroll = ScrollView(card, "LogScroll", 24f, y, 592f, 800f, out var logContent);
             presenter.logContent = logContent;
 
             var line = Tmp(logContent, "LogLine", 0f, 0f, 560f, 18f, string.Empty, 11f, Text, FontStyles.Normal,
@@ -250,12 +292,14 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             line.gameObject.SetActive(false);
             presenter.logLineTemplate = line;
 
-            y -= 532f;
+            y -= 812f;
 
-            presenter.counterText = Tmp(card, "Counter", 24f, y, 592f, 20f, "收 0 B  ·  发 0 B", 12f, Text, FontStyles.Normal);
+            presenter.counterText = Tmp(card, "Counter", 24f, y, 592f, 20f, "收 0 B  ·  发 0 B", 12f, Text, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
             y -= 22f;
-            presenter.discardText = Tmp(card, "Discard", 24f, y, 592f, 20f, "丢弃 0 B", 11f, Dim, FontStyles.Normal);
-            y -= 30f;
+            presenter.discardText = Tmp(card, "Discard", 24f, y, 592f, 20f, "丢弃 0 帧", 11f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+            y -= 28f;
 
             presenter.clearButton = Button(card, "ClearButton", 24f, y, 170f, 38f, "清空日志", CardLine);
             presenter.resetCountersButton = Button(card, "ResetCounters", 206f, y, 170f, 38f, "计数复位", CardLine);
@@ -263,104 +307,101 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
                 TextAlignmentOptions.Right, VerticalAlignmentOptions.Middle);
         }
 
-        // ----------------------------------------------------------- 03 发送区
+        // ----------------------------------------------------------- 03 发送 + 模拟接收
 
         private static void BuildSendPanel(RectTransform card, SerialPortDemoPresenter presenter)
         {
             var y = -60f;
 
-            Tmp(card, "SendLabel", 24f, y, 200f, 20f, "发送内容（十六进制）", 12f, Muted, FontStyles.Bold);
-            y -= 26f;
+            Tmp(card, "SendLabel", 24f, y, 300f, 20f, "发送内容（十六进制）", 12f, Muted, FontStyles.Bold);
+            y -= 22f;
 
-            var inputBg = Panel(card, "SendBg", 24f, y, 472f, 140f, FieldBg);
+            var inputBg = Panel(card, "SendBg", 24f, y, 472f, 132f, FieldBg);
             Outline(inputBg.gameObject, CardLine);
-            presenter.sendInput = Input(inputBg, "SendInput", 8f, -6f, 456f, 128f, "A0 01 02 03");
+            presenter.sendInput = Input(inputBg, "SendInput", 8f, -6f, 456f, 120f, "A0 01 02 03");
             presenter.sendInput.lineType = TMP_InputField.LineType.MultiLineNewline;
             presenter.sendInput.textComponent.alignment = TextAlignmentOptions.TopLeft;
             presenter.sendInput.textComponent.textWrappingMode = TextWrappingModes.Normal;
             presenter.sendInput.textComponent.verticalAlignment = VerticalAlignmentOptions.Top;
-            y -= 152f;
+            y -= 142f;
 
             Label(card, "ChecksumLabel", 24f, y, 92f, 34f, "追加校验码");
             presenter.sendChecksumDropdown = Dropdown(card, "SendChecksum", 124f, y, 180f, 34f,
                 new[] { "无", "CRC16-MODBUS", "XOR8", "SUM8", "SUM16" });
-            y -= 44f;
+            y -= 42f;
 
-            presenter.sendButton = Button(card, "SendButton", 24f, y, 472f, 48f, "发 送", Accent);
-            y -= 58f;
+            presenter.sendButton = Button(card, "SendButton", 24f, y, 472f, 44f, "发 送", Accent);
+            y -= 50f;
 
             presenter.sendPreviewText = Tmp(card, "Preview", 24f, y, 472f, 38f, string.Empty, 11f, Dim, FontStyles.Normal);
             presenter.sendPreviewText.textWrappingMode = TextWrappingModes.Normal;
-            y -= 46f;
+            y -= 40f;
 
             HLine(card, "SepB", 24f, y, 472f, 1f, CardLine);
-            y -= 14f;
+            y -= 12f;
 
-            presenter.autoSendToggle = Toggle(card, "AutoSend", 24f, y, 120f, "定时发送");
+            presenter.autoSendToggle = Toggle(card, "AutoSend", 24f, y, 130f, "定时发送");
             presenter.autoSendToggle.isOn = false;
-            Label(card, "IntervalLabel", 156f, y, 52f, 30f, "间隔");
-            presenter.autoSendIntervalInput = Input(card, "IntervalInput", 212f, y, 70f, 30f, "1.0");
-            Tmp(card, "IntervalUnit", 288f, y, 30f, 30f, "秒", 12f, Dim, FontStyles.Normal,
+            Label(card, "IntervalLabel", 166f, y, 52f, 30f, "间隔");
+            presenter.autoSendIntervalInput = Input(card, "IntervalInput", 222f, y, 70f, 30f, "1.0");
+            Tmp(card, "IntervalUnit", 298f, y, 30f, 30f, "秒", 12f, Dim, FontStyles.Normal,
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
-            y -= 44f;
+            y -= 38f;
 
             HLine(card, "SepC", 24f, y, 472f, 1f, CardLine);
-            y -= 16f;
+            y -= 14f;
 
-            Tmp(card, "ExampleTitle", 24f, y, 300f, 20f, "常用示例", 12f, Muted, FontStyles.Bold);
-            y -= 24f;
+            Tmp(card, "SimTitle", 24f, y, 472f, 20f, "模拟接收（不插硬件）", 12f, Amber, FontStyles.Bold);
+            y -= 22f;
 
-            var tips = Tmp(card, "Examples", 24f, y, 472f, 180f, string.Empty, 11f, Dim, FontStyles.Normal);
-            tips.textWrappingMode = TextWrappingModes.Normal;
-            tips.lineSpacing = 4f;
-            tips.text =
-                "A0 01 02 03\n" +
-                "  -> 命中 A0 事件（默认协议）\n\n" +
-                "A1 00 00 00\n" +
-                "  -> 命中 A1 事件\n\n" +
-                "01 06 00 18 00 01 FF FF\n" +
-                "  -> 灯控类长帧，不命中事件，只当作数据帧\n\n" +
-                "发出去的内容会按当前拆包/校验配置解析，\n" +
-                "本机没有硬件时用右下角的模拟接收看效果。";
-        }
-
-        // ----------------------------------------------------------- 04 模拟接收
-
-        private static void BuildSimulatePanel(RectTransform card, SerialPortDemoPresenter presenter)
-        {
-            // 左半：输入 + 两个按钮；右半：三条推荐用例，每列自带「复制 / 重新生成」。
-            var inputBg = Panel(card, "SimBg", 24f, -76f, 380f, 82f, FieldBg);
-            Outline(inputBg.gameObject, CardLine);
-            presenter.simulateInput = Input(inputBg, "SimInput", 8f, -6f, 364f, 70f, "A0 01 02 03");
+            var simBg = Panel(card, "SimBg", 24f, y, 472f, 110f, FieldBg);
+            Outline(simBg.gameObject, CardLine);
+            presenter.simulateInput = Input(simBg, "SimInput", 8f, -6f, 456f, 98f, "A0 01 02 03");
             presenter.simulateInput.lineType = TMP_InputField.LineType.MultiLineNewline;
             presenter.simulateInput.textComponent.alignment = TextAlignmentOptions.TopLeft;
             presenter.simulateInput.textComponent.textWrappingMode = TextWrappingModes.Normal;
             presenter.simulateInput.textComponent.verticalAlignment = VerticalAlignmentOptions.Top;
+            y -= 120f;
 
-            Tmp(card, "InputLabel", 24f, -56f, 300f, 18f, "模拟收到的数据（十六进制）", 11f, Muted, FontStyles.Bold);
+            presenter.simulateChecksumToggle = Toggle(card, "SimChecksum", 24f, y, 236f, "追加对应校验码");
+            presenter.simulateChecksumToggle.isOn = false;
+            Tmp(card, "SimChecksumHint", 268f, y, 228f, 30f, "勾选后按当前配置补校验码", 9f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+            y -= 38f;
 
-            presenter.simulateButton = Button(card, "SimulateButton", 24f, -166f, 180f, 30f, "模拟接收", Accent);
-            presenter.regenerateSamplesButton = Button(card, "RegenerateAll", 212f, -166f, 192f, 30f, "重新生成全部", CardLine);
+            presenter.simulateButton = Button(card, "SimulateButton", 24f, y, 150f, 36f, "模拟接收", Accent);
+            presenter.simulateAutoToggle = Toggle(card, "SimAuto", 186f, y, 110f, "定时");
+            presenter.simulateAutoToggle.isOn = false;
+            presenter.simulateAutoIntervalInput = Input(card, "SimInterval", 300f, y + 3f, 64f, 30f, "1.0");
+            Tmp(card, "SimIntervalUnit", 368f, y, 30f, 36f, "秒", 12f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+            presenter.regenerateSamplesButton = Button(card, "RegenerateAll", 396f, y, 100f, 36f, "刷新用例", CardLine);
+            y -= 44f;
 
-            presenter.simulateHintText = Tmp(card, "SimHint", 24f, -200f, 1752f, 18f, string.Empty, 9f, Dim, FontStyles.Normal);
-            presenter.simulateHintText.textWrappingMode = TextWrappingModes.NoWrap;
-            presenter.simulateHintText.overflowMode = TextOverflowModes.Ellipsis;
-            presenter.simulateHintText.text = string.Empty;
+            presenter.simulateHintText = Tmp(card, "SimHint", 24f, y, 472f, 58f, string.Empty, 10f, Dim, FontStyles.Normal);
+            presenter.simulateHintText.textWrappingMode = TextWrappingModes.Normal;
+            presenter.simulateHintText.lineSpacing = 2f;
+            y -= 62f;
 
-            var widths = new[] { 440f, 440f, 440f };
+            HLine(card, "SepD", 24f, y, 472f, 1f, CardLine);
+            y -= 14f;
+
+            Tmp(card, "SampleTitle", 24f, y, 300f, 20f, "推荐用例", 12f, Amber, FontStyles.Bold);
+            Tmp(card, "SampleTip", 200f, y, 296f, 20f, "按当前配置生成，可直接复制", 9f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Right, VerticalAlignmentOptions.Middle);
+            y -= 24f;
+
             for (var i = 0; i < 3; i++)
             {
-                var x = 424f + i * (widths[i] + 12f);
-                var column = NewRow(card, "Sample" + (i + 1), -56f);
-
-                var text = Tmp(column, "Text", x, 0f, widths[i], 40f, string.Empty, 10f, Text, FontStyles.Normal);
+                var rowY = y - i * 60f;
+                var text = Tmp(card, "Sample" + (i + 1), 24f, rowY, 472f, 30f, string.Empty, 10f, Text, FontStyles.Normal);
                 text.textWrappingMode = TextWrappingModes.Normal;
                 text.lineSpacing = 2f;
                 text.overflowMode = TextOverflowModes.Ellipsis;
                 presenter.sampleTexts[i] = text;
 
-                presenter.sampleCopyButtons[i] = Button(column, "Copy", x, -44f, 210f, 28f, "复制", CardLine);
-                presenter.sampleRegenButtons[i] = Button(column, "Regen", x + 220f, -44f, 210f, 28f, "重新生成", CardLine);
+                presenter.sampleCopyButtons[i] = Button(card, "SampleCopy" + (i + 1), 24f, rowY - 26f, 100f, 24f, "复制", CardLine);
+                presenter.sampleRegenButtons[i] = Button(card, "SampleRegen" + (i + 1), 132f, rowY - 26f, 100f, 24f, "重新生成", CardLine);
             }
         }
 
