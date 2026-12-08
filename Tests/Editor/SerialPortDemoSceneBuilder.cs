@@ -75,9 +75,9 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             var device = CreateDevice(presenterGo.transform, "SerialPortDevice", "COM7");
             presenter.device = device;
 
-            var deviceCard = Card(root, "DeviceCard", 60f, -80f, 600f, 920f, "01", "设备配置");
-            var receiveCard = Card(root, "ReceiveCard", 680f, -80f, 640f, 920f, "02", "接收区");
-            var sendCard = Card(root, "SendCard", 1340f, -80f, 520f, 920f, "03", "发送 / 模拟接收");
+            var deviceCard = Card(root, "DeviceCard", 60f, -74f, 600f, 950f, "01", "设备配置");
+            var receiveCard = Card(root, "ReceiveCard", 680f, -74f, 640f, 950f, "02", "接收区");
+            var sendCard = Card(root, "SendCard", 1340f, -74f, 520f, 950f, "03", "发送 / 模拟接收");
 
             BuildDevicePanel(deviceCard, presenter, device);
             BuildReceivePanel(receiveCard, presenter);
@@ -181,10 +181,10 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             y -= 38f;
 
             // 事件列表做成滚动视窗：条目多时不会把面板撑破，运行时可以逐条增删改。
-            var eventScroll = ScrollView(card, "EventScroll", 24f, y, 552f, 300f, out var eventContent);
+            var eventScroll = ScrollView(card, "EventScroll", 24f, y, 552f, 268f, out var eventContent);
             presenter.eventListContent = eventContent;
             presenter.eventRuleRowTemplate = RuleRow(eventContent);
-            y -= 310f;
+            y -= 278f;
 
             presenter.eventHintText = Tmp(card, "EventHint", 24f, y, 552f, 18f, string.Empty, 10f, Dim, FontStyles.Normal,
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
@@ -281,7 +281,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
                 TextAlignmentOptions.Right, VerticalAlignmentOptions.Middle);
             y -= 40f;
 
-            presenter.logScroll = ScrollView(card, "LogScroll", 24f, y, 592f, 800f, out var logContent);
+            presenter.logScroll = ScrollView(card, "LogScroll", 24f, y, 592f, 720f, out var logContent);
             presenter.logContent = logContent;
 
             var line = Tmp(logContent, "LogLine", 0f, 0f, 560f, 18f, string.Empty, 11f, Text, FontStyles.Normal,
@@ -292,7 +292,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             line.gameObject.SetActive(false);
             presenter.logLineTemplate = line;
 
-            y -= 812f;
+            y -= 732f;
 
             presenter.counterText = Tmp(card, "Counter", 24f, y, 592f, 20f, "收 0 B  ·  发 0 B", 12f, Text, FontStyles.Normal,
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
