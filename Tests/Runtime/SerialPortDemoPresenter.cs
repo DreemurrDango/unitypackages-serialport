@@ -632,20 +632,44 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             eventHintText.color = new Color(0.47f, 0.51f, 0.60f);
         }
 
+        /// <summary>
+        /// 新增事件的事件码 = 当前最后一条的事件码 +1（按字节大端进位：AE → AF，AF → B0，FF → 00）。
+        /// 事件表为空、末条事件码非法或长度不符时，从 A0 0…0 起步。
+        /// </summary>
+        private static string BuildNextEventCode(SerialEventTable table)
+        {
+            var length = Mathf.Max(1, table.codeLength);
+            var bytes = new byte[length];
+            bytes[0] = 0xA0;
+
+            var rules = table.rules;
+            var last = rules != null && rules.Count > 0 ? rules[rules.Count - 1] : null;
+            if (last != null && last.TryGetCode(out var parsed, out _) && parsed != null && parsed.Length == length)
+            {
+                Array.Copy(parsed, bytes, length);
+                for (var i = length - 1; i >= 0; i--)
+                {
+                    if (bytes[i] == 0xFF)
+                    {
+                        bytes[i] = 0x00;
+                        continue;
+                    }
+
+                    bytes[i]++;
+                    break;
+                }
+            }
+
+            return SerialConvert.BytesToHex(bytes, 0, length);
+        }
+
         private void AddRule()
         {
             var table = device != null ? device.EventTable : null;
             if (table == null) return;
             if (table.rules == null) table.rules = new List<SerialEventRule>();
 
-            var builder = new StringBuilder();
-            for (var i = 0; i < Mathf.Max(1, table.codeLength); i++)
-            {
-                if (i > 0) builder.Append(' ');
-                builder.Append(i == 0 ? "A0" : "00");
-            }
-
-            table.rules.Add(new SerialEventRule("事件 " + (table.rules.Count + 1), builder.ToString()));
+            table.rules.Add(new SerialEventRule("事件 " + (table.rules.Count + 1), BuildNextEventCode(table)));
             RebuildRuleRows();
             GenerateSamples();
             Push(LogKind.Connection, "已添加事件，改完事件名和事件码即可生效（不需要重新打开串口）");

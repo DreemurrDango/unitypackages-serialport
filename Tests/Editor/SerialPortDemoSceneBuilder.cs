@@ -32,6 +32,7 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
         private static readonly Color Accent = Hex("#4DE1C1");
         private static readonly Color Amber = Hex("#FFB547");
         private static readonly Color Danger = Hex("#F2715F");
+        private static readonly Color ScrollbarHandle = Hex("#5C6A80");
 
         private static TMP_FontAsset _font;
         private static Sprite _round;
@@ -39,6 +40,10 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
         public static void Build()
         {
             LoadAssets();
+
+            // 重建会覆盖场景文件里手工调过的排版，所以先把上一份留底。
+            // 有人在编辑器里改过 UI 再来跑构建时，这份 .bak 就是唯一的退路。
+            BackupExistingScene();
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
@@ -72,7 +77,9 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
 
             var presenterGo = new GameObject("SerialPortDemo");
             var presenter = presenterGo.AddComponent<SerialPortDemoPresenter>();
-            var device = CreateDevice(presenterGo.transform, "SerialPortDevice", "COM7");
+            // 设备脚本挂在场景根下，而不是塞进 SerialPortDemo 里：它是这个包的核心组件，
+            // 使用者在层级里一眼就能看到并选中它，不必先展开演示对象。
+            var device = CreateDevice(null, "SerialPortDevice", "COM7");
             presenter.device = device;
 
             var deviceCard = Card(root, "DeviceCard", 60f, -74f, 600f, 950f, "01", "设备配置");
@@ -87,6 +94,32 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             EditorSceneManager.SaveScene(scene, ScenePath, true);
             AssetDatabase.SaveAssets();
             Debug.Log("[SerialPort] 演示场景已生成：" + ScenePath);
+        }
+
+        /// <summary>
+        /// 把现有场景留底一份，只留最近一份。场景不存在时什么也不做。
+        /// 备份放在工程的 Temp/ 下：那是 Unity 自己也会忽略的目录，
+        /// 不会给包仓库添一个永远在变的二进制文件。
+        /// </summary>
+        private static void BackupExistingScene()
+        {
+            if (!File.Exists(ScenePath))
+            {
+                return;
+            }
+
+            var backupDir = Path.Combine("Temp", "SceneBackups");
+            var backupPath = Path.Combine(backupDir, Path.GetFileName(ScenePath) + ".bak");
+            try
+            {
+                Directory.CreateDirectory(backupDir);
+                File.Copy(ScenePath, backupPath, true);
+                Debug.Log("[SerialPort] 已备份原场景：" + backupPath);
+            }
+            catch (System.Exception ex)
+            {
+                Debug.LogWarning("[SerialPort] 备份原场景失败，继续重建：" + ex.Message);
+            }
         }
 
         // ----------------------------------------------------------- 01 设备配置
@@ -370,26 +403,29 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             y -= 38f;
 
             presenter.simulateButton = Button(card, "SimulateButton", 24f, y, 150f, 36f, "模拟接收", Accent);
-            presenter.simulateAutoToggle = Toggle(card, "SimAuto", 186f, y, 110f, "定时");
+            presenter.simulateAutoToggle = Toggle(card, "SimAuto", 186f, y, 116f, "定时发送");
             presenter.simulateAutoToggle.isOn = false;
-            presenter.simulateAutoIntervalInput = Input(card, "SimInterval", 300f, y + 3f, 64f, 30f, "1.0");
-            Tmp(card, "SimIntervalUnit", 368f, y, 30f, 36f, "秒", 12f, Dim, FontStyles.Normal,
+            presenter.simulateAutoIntervalInput = Input(card, "SimInterval", 306f, y + 3f, 64f, 30f, "1.0");
+            Tmp(card, "SimIntervalUnit", 374f, y, 30f, 36f, "秒", 12f, Dim, FontStyles.Normal,
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
-            presenter.regenerateSamplesButton = Button(card, "RegenerateAll", 396f, y, 100f, 36f, "刷新用例", CardLine);
             y -= 44f;
 
-            presenter.simulateHintText = Tmp(card, "SimHint", 24f, y, 472f, 58f, string.Empty, 10f, Dim, FontStyles.Normal);
+            presenter.simulateHintText = Tmp(card, "SimHint", 24f, y, 472f, 52f, string.Empty, 10f, Dim, FontStyles.Normal);
             presenter.simulateHintText.textWrappingMode = TextWrappingModes.Normal;
             presenter.simulateHintText.lineSpacing = 2f;
-            y -= 62f;
+            y -= 56f;
 
             HLine(card, "SepD", 24f, y, 472f, 1f, CardLine);
             y -= 14f;
 
+            // 「刷新全部用例」挪到推荐用例标题行右侧，标题和说明各占一行，比把按钮挤在模拟接收那一排更清爽。
             Tmp(card, "SampleTitle", 24f, y, 300f, 20f, "推荐用例", 12f, Amber, FontStyles.Bold);
-            Tmp(card, "SampleTip", 200f, y, 296f, 20f, "按当前配置生成，可直接复制", 9f, Dim, FontStyles.Normal,
-                TextAlignmentOptions.Right, VerticalAlignmentOptions.Middle);
+            presenter.regenerateSamplesButton = Button(card, "RegenerateAll", 344f, y - 6f, 128f, 30f, "刷新全部用例", CardLine);
             y -= 24f;
+
+            Tmp(card, "SampleTip", 24f, y, 472f, 18f, "按当前配置生成，可直接复制", 9f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+            y -= 22f;
 
             for (var i = 0; i < 3; i++)
             {
@@ -742,8 +778,12 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             Outline(bg.gameObject, CardLine);
 
             var viewport = Panel(bg, "Viewport", 0f, 0f, w, h, new Color(0f, 0f, 0f, 0f));
-            Stretch(viewport, 10f, 8f, 12f, 8f);
+            Stretch(viewport, 10f, 8f, ScrollbarWidth + 14f, 8f);
             viewport.gameObject.AddComponent<RectMask2D>();
+
+            // ScrollRect 的拖拽靠 GraphicRaycaster 命中 Graphic 才会收到拖动事件。
+            // 面板里的 Image 一律 raycastTarget=false，这里必须单独打开，否则鼠标滚轮与拖动都不响应。
+            viewport.GetComponent<Image>().raycastTarget = true;
 
             var contentGo = new GameObject("Content", typeof(RectTransform));
             content = contentGo.GetComponent<RectTransform>();
@@ -772,7 +812,63 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             scroll.vertical = true;
             scroll.movementType = ScrollRect.MovementType.Clamped;
             scroll.scrollSensitivity = 30f;
+            AddVerticalScrollbar(scroll);
             return scroll;
+        }
+
+        /// <summary>滚动条宽度：视窗右侧留出的槽位宽度。</summary>
+        private const float ScrollbarWidth = 10f;
+
+        /// <summary>
+        /// 给 ScrollRect 加一条常驻的纵向滚动条：既提示「这块内容可以滚」，也能看出当前位置。
+        /// 结构是 Scrollbar > Sliding Area > Handle，Scrollbar 自己按 content/viewport 比例算 handle 尺寸。
+        /// </summary>
+        internal static Scrollbar AddVerticalScrollbar(ScrollRect scroll)
+        {
+            var parent = (RectTransform)scroll.transform;
+
+            var barGo = new GameObject("Scrollbar", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+            var barRt = barGo.GetComponent<RectTransform>();
+            barRt.SetParent(parent, false);
+            barRt.anchorMin = new Vector2(1f, 0f);
+            barRt.anchorMax = new Vector2(1f, 1f);
+            barRt.pivot = new Vector2(1f, 0.5f);
+            barRt.sizeDelta = new Vector2(ScrollbarWidth, -16f);
+            barRt.anchoredPosition = new Vector2(-6f, 0f);
+
+            var track = barGo.GetComponent<Image>();
+            track.color = FieldBg;
+            track.raycastTarget = true;
+
+            var sliderGo = new GameObject("Sliding Area", typeof(RectTransform));
+            var sliderRt = sliderGo.GetComponent<RectTransform>();
+            sliderRt.SetParent(barRt, false);
+            Stretch(sliderRt, 0f, 0f, 0f, 0f);
+
+            var handleGo = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+            var handleRt = handleGo.GetComponent<RectTransform>();
+            handleRt.SetParent(sliderRt, false);
+            Stretch(handleRt, 0f, 0f, 0f, 0f);
+
+            var handle = handleGo.GetComponent<Image>();
+            // 滚动条要一眼看得见（提示「这块能滚」），所以用比卡片描边更亮的灰蓝。
+            handle.color = ScrollbarHandle;
+            handle.sprite = _round;
+            handle.type = _round != null ? Image.Type.Sliced : Image.Type.Simple;
+            handle.raycastTarget = true;
+
+            var bar = barGo.GetComponent<Scrollbar>();
+            bar.handleRect = handleRt;
+            bar.targetGraphic = handle;
+            bar.direction = Scrollbar.Direction.BottomToTop;
+            bar.navigation = new Navigation { mode = Navigation.Mode.None };
+            bar.size = 1f;
+            bar.value = 1f;
+
+            scroll.verticalScrollbar = bar;
+            scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.Permanent;
+            scroll.verticalScrollbarSpacing = 2f;
+            return bar;
         }
 
         private static void HLine(RectTransform parent, string name, float x, float y, float w, float h, Color color)
