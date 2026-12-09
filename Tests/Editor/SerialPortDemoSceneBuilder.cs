@@ -319,12 +319,12 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
             presenter.headerLengthSizeInput = Input(row, "LengthSizeInput", 196f, 0f, 44f, 32f, "1");
 
-            presenter.headerLengthIncludesHeaderToggle = Toggle(row, "IncludesHeader", 248f, 0f, 96f, "含包头");
+            presenter.headerLengthIncludesHeaderToggle = Toggle(row, "IncludesHeader", 252f, 0f, 84f, "含包头");
 
-            Tmp(row, "TotalLabel", 352f, 0f, 58f, 32f, "固定总长", 10f, Dim, FontStyles.Normal,
+            Tmp(row, "TotalLabel", 350f, 0f, 58f, 32f, "固定总长", 10f, Dim, FontStyles.Normal,
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
-            presenter.headerFixedTotalInput = Input(row, "FixedTotalInput", 414f, 0f, 62f, 32f, "0");
-            Tmp(row, "TotalHint", 480f, 0f, 72f, 32f, "0=读长度", 9f, Dim, FontStyles.Normal,
+            presenter.headerFixedTotalInput = Input(row, "FixedTotalInput", 414f, 0f, 58f, 32f, "0");
+            Tmp(row, "TotalHint", 478f, 0f, 74f, 32f, "0=读长度", 9f, Dim, FontStyles.Normal,
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
 
             presenter.headerLengthRow = row;
