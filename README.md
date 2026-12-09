@@ -358,6 +358,9 @@ com.dreemurrstudio.serialport/
 │   ├── Runtime/                   演示场景脚本
 │   ├── Editor/                    场景构建器（维护用）
 │   └── SerialPortDemo.unity       演示场景
+├── Documentation~/
+│   ├── USB-HID-Handover.md         HID 子系统交接说明
+│   └── SerialPort-Handover.md      整个模块的交接说明（接手先读这篇）
 └── README.md / CHANGELOG.md
 ```
 
