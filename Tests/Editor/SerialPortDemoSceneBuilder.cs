@@ -458,6 +458,8 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
             y -= 22f;
 
+            // 三条用例的位置固定：会触发事件 / 只接收不触发 / 会被丢弃。
+            // 造不出数据时这一格显示两行：标题 + 「不存在示例：原因」，原因控制在能放下的一行内。
             for (var i = 0; i < 3; i++)
             {
                 var rowY = y - i * 60f;

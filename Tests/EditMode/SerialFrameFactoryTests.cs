@@ -134,6 +134,82 @@ namespace DreemurrStudio.SerialPortSystem.Tests
             Assert.AreEqual(0, frames);
         }
 
+        [Test]
+        public void 三个推荐用例的位置与效果固定()
+        {
+            var config = Hex();
+            config.fixedTotalLength = 0;
+
+            var slots = SerialFrameFactory.GenerateSlots(config, Table());
+
+            Assert.AreEqual(3, slots.Count, "推荐用例固定三条");
+            Assert.AreEqual(FrameSampleRole.Event, slots[0].Role);
+            Assert.AreEqual(FrameSampleRole.NoEvent, slots[1].Role);
+            Assert.AreEqual(FrameSampleRole.Discarded, slots[2].Role);
+
+            for (var i = 0; i < slots.Count; i++)
+            {
+                Assert.IsTrue(slots[i].IsAvailable, "位置 " + i + " 在这套配置下应当造得出来：" + slots[i].Reason);
+
+                Feed(config, slots[i].Sample.Data, out var frames, out var failures, out _);
+                switch (slots[i].Role)
+                {
+                    case FrameSampleRole.Event:
+                        Assert.AreEqual(1, frames, "第一条必须正好拆出一帧");
+                        Assert.AreEqual(0L, failures);
+                        Assert.IsTrue(Table().TryMatch(slots[i].Sample.Data, 0, slots[i].Sample.Data.Length, out var rule),
+                            "第一条必须命中事件表：" + slots[i].Sample.Hex);
+                        Assert.IsNotNull(rule);
+                        break;
+
+                    case FrameSampleRole.NoEvent:
+                        Assert.AreEqual(1, frames, "第二条必须正好拆出一帧");
+                        Assert.AreEqual(0L, failures);
+                        Assert.IsFalse(Table().TryMatch(slots[i].Sample.Data, 0, slots[i].Sample.Data.Length, out _),
+                            "第二条不能命中事件表：" + slots[i].Sample.Hex);
+                        break;
+
+                    default:
+                        Assert.IsTrue(frames == 0 || failures > 0,
+                            "第三条必须被丢弃，实际拆出 " + frames + " 帧、校验失败 " + failures + " 次：" + slots[i].Sample.Hex);
+                        break;
+                }
+            }
+        }
+
+        [Test]
+        public void 造不出会触发事件的用例时说明原因()
+        {
+            var config = Hex();
+            config.fixedTotalLength = 0;
+
+            var slots = SerialFrameFactory.GenerateSlots(config, new SerialEventTable());
+
+            Assert.AreEqual(FrameSampleRole.Event, slots[0].Role);
+            Assert.IsFalse(slots[0].IsAvailable, "事件表为空时不可能造出会触发事件的数据");
+            Assert.IsNotNull(slots[0].Reason);
+            StringAssert.Contains("事件表", slots[0].Reason);
+            Assert.AreEqual("会触发事件", slots[0].Title);
+
+            // 造不出来的位置不能悄悄换成别的效果顶上，其余两个位置照常给数据。
+            Assert.IsTrue(slots[1].IsAvailable);
+            Assert.IsTrue(slots[2].IsAvailable);
+        }
+
+        [Test]
+        public void 原始模式配了校验码也能造出校验通过的帧()
+        {
+            // 帧长太短时校验码会盖住整个载荷，事件码窗口也落不进去，造出来的「正确帧」必然校验失败。
+            var config = new FrameConfig { mode = FrameMode.Raw, checksum = ChecksumKind.Crc16Modbus };
+
+            var slots = SerialFrameFactory.GenerateSlots(config, Table());
+
+            Assert.IsTrue(slots[0].IsAvailable, "原始模式下应当造得出会触发事件的帧：" + slots[0].Reason);
+            Feed(config, slots[0].Sample.Data, out var frames, out var failures, out _);
+            Assert.AreEqual(1, frames);
+            Assert.AreEqual(0L, failures, "原始模式配了校验码就要真的校验，造的帧也得真能过：" + slots[0].Sample.Hex);
+        }
+
         private static int CountHeader(byte[] data, byte[] header)
         {
             var count = 0;

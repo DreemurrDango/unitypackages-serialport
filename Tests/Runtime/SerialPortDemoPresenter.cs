@@ -128,7 +128,9 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
         private readonly List<LogEntry> _entries = new List<LogEntry>(MaxLogLines);
         private readonly List<TMP_Text> _lines = new List<TMP_Text>();
         private readonly List<GameObject> _ruleRows = new List<GameObject>();
-        private readonly FrameSample[] _samples = new FrameSample[3];
+        // 三个位置是固定的：0 触发事件、1 只接收不触发、2 被丢弃。造不出来时槽位里带原因，
+        // 不换一条别的效果顶上去——位置和标题固定，用户才能一眼比对三次结果。
+        private readonly FrameSampleSlot[] _slots = new FrameSampleSlot[3];
 
         private bool _suppressCallbacks;
         private bool _suppressRuleCallbacks;
@@ -969,51 +971,56 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
         private void GenerateSamples()
         {
             if (device == null) return;
-            var samples = SerialFrameFactory.GenerateSet(device.FrameConfig, device.EventTable, _samples.Length);
-            for (var i = 0; i < _samples.Length; i++)
+            var slots = SerialFrameFactory.GenerateSlots(device.FrameConfig, device.EventTable);
+            for (var i = 0; i < _slots.Length; i++)
             {
-                _samples[i] = i < samples.Count ? samples[i] : default;
+                _slots[i] = i < slots.Count ? slots[i] : default;
                 RefreshSampleSlot(i);
             }
 
-            // 用户没动过输入框时，默认填一条「当前配置真的能拆出帧」的数据，
+            // 用户没动过输入框时，默认填第一条造得出来的数据，
             // 这样点「模拟接收」立刻就有结果，不会被默认的 A0 01 02 03 打回。
             if (!_simulateEdited && simulateInput != null)
             {
-                for (var i = 0; i < _samples.Length; i++)
+                for (var i = 0; i < _slots.Length; i++)
                 {
-                    if (_samples[i].IsEmpty) continue;
-                    if (_samples[i].Kind != FrameSampleKind.Event && i > 0) continue;
-                    simulateInput.SetTextWithoutNotify(_samples[i].Hex);
-                    if (_samples[i].Kind == FrameSampleKind.Event) break;
+                    if (!_slots[i].IsAvailable) continue;
+                    simulateInput.SetTextWithoutNotify(_slots[i].Sample.Hex);
+                    break;
                 }
             }
         }
 
         private void RegenerateSample(int index)
         {
-            if (device == null || index < 0 || index >= _samples.Length) return;
-            var kind = _samples[index].IsEmpty ? FrameSampleKind.Event : _samples[index].Kind;
-            _samples[index] = SerialFrameFactory.Generate(device.FrameConfig, device.EventTable, kind, Environment.TickCount + index);
+            if (device == null || index < 0 || index >= _slots.Length) return;
+            // 三个位置的语义固定，重掷只换数据不换效果。
+            var role = (FrameSampleRole)index;
+            _slots[index] = SerialFrameFactory.GenerateSlot(device.FrameConfig, device.EventTable, role,
+                Environment.TickCount + index);
             RefreshSampleSlot(index);
         }
 
         private void RefreshSampleSlot(int index)
         {
-            if (index < 0 || index >= _samples.Length) return;
+            if (index < 0 || index >= _slots.Length) return;
 
-            var sample = _samples[index];
+            var slot = _slots[index];
             var text = sampleTexts != null && index < sampleTexts.Length ? sampleTexts[index] : null;
             if (text != null)
             {
-                text.text = sample.IsEmpty
-                    ? "（当前配置造不出这一类数据）"
-                    : SerialFrameFactory.Describe(sample.Kind) + "\n" + sample.Hex;
+                text.text = slot.IsAvailable
+                    ? slot.Title + slot.Suffix + "\n" + slot.Sample.Hex
+                    : slot.Title + "\n不存在示例：" + slot.Reason;
+                // 造不出示例时用琥珀色，和事件表「需要 N 字节」的提示同一个色，一眼能看出这是提示不是数据。
+                text.color = slot.IsAvailable
+                    ? new Color(0.88f, 0.92f, 0.97f)
+                    : new Color(0.98f, 0.71f, 0.28f);
             }
 
             if (sampleCopyButtons != null && index < sampleCopyButtons.Length && sampleCopyButtons[index] != null)
             {
-                sampleCopyButtons[index].interactable = !sample.IsEmpty;
+                sampleCopyButtons[index].interactable = slot.IsAvailable;
             }
             if (sampleRegenButtons != null && index < sampleRegenButtons.Length && sampleRegenButtons[index] != null)
             {
@@ -1023,11 +1030,16 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
 
         private void CopySample(int index)
         {
-            if (index < 0 || index >= _samples.Length) return;
-            var sample = _samples[index];
-            if (sample.IsEmpty) return;
-            GUIUtility.systemCopyBuffer = sample.Hex;
-            Push(LogKind.Connection, "已复制到剪贴板：" + sample.Hex);
+            if (index < 0 || index >= _slots.Length) return;
+            var slot = _slots[index];
+            if (!slot.IsAvailable)
+            {
+                Push(LogKind.Error, "推荐用例 " + (index + 1) + " 不存在：" + slot.Reason);
+                return;
+            }
+
+            GUIUtility.systemCopyBuffer = slot.Sample.Hex;
+            Push(LogKind.Connection, "已复制到剪贴板：" + slot.Sample.Hex);
         }
 
         private static int IndexOf(List<TMP_Dropdown.OptionData> options, string text)

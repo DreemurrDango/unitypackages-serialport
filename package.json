@@ -1,6 +1,6 @@
 {
   "name": "com.dreemurrstudio.serialport",
-  "version": "6.2.1",
+  "version": "6.3.0",
   "displayName": "串口通信模块",
   "description": "基于 .NET System.IO.Ports 的串口通信模块。提供四种拆包模式（原始/分隔符/定长/包头+长度）、五种校验码（CRC16-MODBUS/XOR/SUM8/SUM16）、自动断帧与「开始位 + 长度 + 事件码表」的事件匹配（支持负数开始位从帧尾取值），所有回调统一在主线程触发，数据一律按十六进制处理。支持配置文件外化与端口名正则自动匹配。附 USB HID 访问，无第三方依赖。",
   "author": {
