@@ -125,6 +125,11 @@ namespace DreemurrStudio.SerialPortSystem.Core
                         error = $"固定总长必须在包头长度~{maxFrameLength} 之间";
                         return false;
                     }
+                    else if (fixedTotalLength <= Checksums.SizeOf(checksum))
+                    {
+                        error = "固定总长必须大于校验码长度，否则整帧都是校验码";
+                        return false;
+                    }
                     break;
             }
 

@@ -187,7 +187,9 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             BuildDelimiterRow(card, presenter, labelW, fieldX, fieldW, y);
             BuildHeaderRow(card, presenter, labelW, fieldX, fieldW, y);
             BuildFixedLengthRow(card, presenter, labelW, fieldX, fieldW, y);
-            y -= 38f;
+            BuildHeaderLengthRow(card, presenter, labelW, fieldX, fieldW, y - 38f);
+            // 包头模式要放两行（包头一行、长度字段一行），其它模式只有一行，第二行留空。
+            y -= 76f;
 
             Label(card, "ChecksumLabel", 24f, y, 92f, 34f, "校验码");
             presenter.checksumDropdown = Dropdown(card, "ChecksumDropdown", 124f, y, 160f, 34f,
@@ -214,10 +216,10 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             y -= 38f;
 
             // 事件列表做成滚动视窗：条目多时不会把面板撑破，运行时可以逐条增删改。
-            var eventScroll = ScrollView(card, "EventScroll", 24f, y, 552f, 268f, out var eventContent);
+            var eventScroll = ScrollView(card, "EventScroll", 24f, y, 552f, 230f, out var eventContent);
             presenter.eventListContent = eventContent;
             presenter.eventRuleRowTemplate = RuleRow(eventContent);
-            y -= 278f;
+            y -= 240f;
 
             presenter.eventHintText = Tmp(card, "EventHint", 24f, y, 552f, 18f, string.Empty, 10f, Dim, FontStyles.Normal,
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
@@ -298,6 +300,35 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             Tmp(row, "Hint", fieldX + 132f, 0f, 140f, 34f, "字节数", 10f, Dim, FontStyles.Normal,
                 TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
             presenter.fixedLengthRow = row;
+        }
+
+        /// <summary>
+        /// 包头+长度模式专用行：长度字段在哪、几个字节、是否含包头、固定总长。
+        /// 这些项缺一个就说不清帧有多长，光有「包头」字段是不够的。
+        /// </summary>
+        private static void BuildHeaderLengthRow(RectTransform card, SerialPortDemoPresenter presenter,
+            float labelW, float fieldX, float fieldW, float y)
+        {
+            var row = NewRow(card, "HeaderLengthRow", y);
+
+            Tmp(row, "OffsetLabel", 24f, 0f, 58f, 32f, "长度位置", 10f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+            presenter.headerLengthOffsetInput = Input(row, "LengthOffsetInput", 86f, 0f, 48f, 32f, "2");
+
+            Tmp(row, "SizeLabel", 142f, 0f, 50f, 32f, "字节数", 10f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+            presenter.headerLengthSizeInput = Input(row, "LengthSizeInput", 196f, 0f, 44f, 32f, "1");
+
+            presenter.headerLengthIncludesHeaderToggle = Toggle(row, "IncludesHeader", 248f, 0f, 96f, "含包头");
+
+            Tmp(row, "TotalLabel", 352f, 0f, 58f, 32f, "固定总长", 10f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+            presenter.headerFixedTotalInput = Input(row, "FixedTotalInput", 414f, 0f, 62f, 32f, "0");
+            Tmp(row, "TotalHint", 480f, 0f, 72f, 32f, "0=读长度", 9f, Dim, FontStyles.Normal,
+                TextAlignmentOptions.Left, VerticalAlignmentOptions.Middle);
+
+            presenter.headerLengthRow = row;
+            row.gameObject.SetActive(false);
         }
 
         // ----------------------------------------------------------- 02 接收区
@@ -883,6 +914,80 @@ namespace DreemurrStudio.SerialPortSystem.EditorTools
             outline.effectColor = color;
             outline.effectDistance = new Vector2(1f, -1f);
             outline.useGraphicAlpha = false;
+        }
+
+        /// <summary>
+        /// 给已存在的演示场景补上「包头 + 长度」那几项配置，不重建整个场景。
+        ///
+        /// 演示场景常被人手动调过排版，重建一次就把这些改动冲掉了；这里只在原来的位置上
+        /// 插一行、把下面的事件表滚动视窗压短同样高度，其余坐标一概不动。
+        /// </summary>
+        internal static string UpgradeOpenScene()
+        {
+            var card = GameObject.Find("DeviceCard");
+            if (card == null) return "找不到 DeviceCard，请先打开 SerialPortDemo 场景";
+
+            var presenter = Object.FindFirstObjectByType<SerialPortDemoPresenter>();
+            if (presenter == null) return "找不到 SerialPortDemoPresenter";
+
+            var cardRect = card.transform as RectTransform;
+            if (cardRect == null) return "DeviceCard 上没有 RectTransform";
+
+            LoadAssets();
+
+            var created = false;
+            if (presenter.headerLengthRow == null)
+            {
+                // 这一行插在「校验码」那一行的位置上，所以从它开始（含事件表滚动视窗）整体下移一行高度。
+                const float rowY = -418f;
+                const float shift = 38f;
+                for (var i = 0; i < cardRect.childCount; i++)
+                {
+                    var child = cardRect.GetChild(i) as RectTransform;
+                    if (child == null) continue;
+                    var y = child.anchoredPosition.y;
+                    if (y > rowY || y < -524f) continue;
+                    child.anchoredPosition = new Vector2(child.anchoredPosition.x, y - shift);
+                }
+
+                // 滚动视窗跟着下移后按同一高度收短，底边保持不动，下面的事件按钮与保存按钮就不用挪。
+                var scroll = cardRect.Find("EventScroll") as RectTransform;
+                if (scroll != null) scroll.sizeDelta = new Vector2(scroll.sizeDelta.x, Mathf.Max(120f, scroll.sizeDelta.y - shift));
+
+                BuildHeaderLengthRow(cardRect, presenter, 118f, 152f, 300f, rowY);
+                PositionHeaderLengthRow(presenter.headerLengthRow, rowY);
+                created = true;
+            }
+
+            // 固定总长 + CRC16 只留得下 4 个字节时载荷是空的，推荐用例永远触发不了事件；
+            // 演示场景按「读长度字段」工作才说得通。
+            var device = presenter.device;
+            var fixedTotal = 0;
+            if (device != null)
+            {
+                var so = new SerializedObject(device);
+                var prop = so.FindProperty("frameConfig").FindPropertyRelative("fixedTotalLength");
+                fixedTotal = prop.intValue;
+                if (fixedTotal > 0)
+                {
+                    prop.intValue = 0;
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
+
+            if (created) EditorUtility.SetDirty(presenter);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+            return "已补长度配置行=" + (created ? "是" : "否（已存在）") + "，固定总长 " + fixedTotal + " → " + (device == null ? "-" : "0");
+        }
+
+        /// <summary>NewRow 的行容器自身是零尺寸、左上对齐，子控件用绝对 x/y，这里只校正它的纵向位置。</summary>
+        private static void PositionHeaderLengthRow(RectTransform row, float y)
+        {
+            if (row == null) return;
+            row.anchoredPosition = new Vector2(0f, y);
+            row.sizeDelta = Vector2.zero;
         }
 
         // ----------------------------------------------------------- 资源

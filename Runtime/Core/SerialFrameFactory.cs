@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace DreemurrStudio.SerialPortSystem.Core
@@ -207,7 +207,12 @@ namespace DreemurrStudio.SerialPortSystem.Core
                     return Math.Max(1, Math.Min(config.fixedLength, Math.Max(1, config.maxFrameLength)));
 
                 case FrameMode.HeaderLength:
-                    if (config.fixedTotalLength > 0) return Math.Max(fieldEnd + checksumSize + 1, config.fixedTotalLength);
+                    // 固定总长时拆包器根本不看长度字段，整帧就取这么多字节。
+                    // 这里必须给出完全一样的长度：否则造出来的「正确帧」到拆包器手里会被截断，校验必然失败。
+                    if (config.fixedTotalLength > 0)
+                    {
+                        return Math.Max(1, Math.Min(config.fixedTotalLength, Math.Max(1, config.maxFrameLength)));
+                    }
                     for (var payload = 1; payload <= 64; payload++)
                     {
                         var candidate = fieldEnd + payload + checksumSize;

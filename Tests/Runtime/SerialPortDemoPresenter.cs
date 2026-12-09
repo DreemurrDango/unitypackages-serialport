@@ -58,6 +58,10 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
         public TMP_InputField delimiterInput;
         public TMP_InputField headerInput;
         public TMP_InputField fixedLengthInput;
+        public TMP_InputField headerLengthOffsetInput;
+        public TMP_InputField headerLengthSizeInput;
+        public Toggle headerLengthIncludesHeaderToggle;
+        public TMP_InputField headerFixedTotalInput;
         public TMP_Dropdown checksumDropdown;
         public TMP_InputField idleFlushInput;
 
@@ -65,6 +69,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
         public RectTransform delimiterRow;
         public RectTransform headerRow;
         public RectTransform fixedLengthRow;
+        public RectTransform headerLengthRow;
 
         [Header("事件表")]
         public TMP_InputField eventStartInput;
@@ -244,6 +249,10 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             if (delimiterInput != null) delimiterInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
             if (headerInput != null) headerInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
             if (fixedLengthInput != null) fixedLengthInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
+            if (headerLengthOffsetInput != null) headerLengthOffsetInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
+            if (headerLengthSizeInput != null) headerLengthSizeInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
+            if (headerFixedTotalInput != null) headerFixedTotalInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
+            if (headerLengthIncludesHeaderToggle != null) headerLengthIncludesHeaderToggle.onValueChanged.AddListener(_ => ApplyFrameSettings());
             if (idleFlushInput != null) idleFlushInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
             if (eventStartInput != null) eventStartInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
             if (eventLengthInput != null) eventLengthInput.onEndEdit.AddListener(_ => ApplyFrameSettings());
@@ -278,6 +287,10 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
                 if (delimiterInput != null) delimiterInput.SetTextWithoutNotify(SerialConvert.BytesToHex(frame.delimiter, 0, frame.delimiter != null ? frame.delimiter.Length : 0));
                 if (headerInput != null) headerInput.SetTextWithoutNotify(SerialConvert.BytesToHex(frame.header, 0, frame.header != null ? frame.header.Length : 0));
                 if (fixedLengthInput != null) fixedLengthInput.SetTextWithoutNotify(frame.fixedLength.ToString());
+                if (headerLengthOffsetInput != null) headerLengthOffsetInput.SetTextWithoutNotify(frame.lengthFieldOffset.ToString());
+                if (headerLengthSizeInput != null) headerLengthSizeInput.SetTextWithoutNotify(frame.lengthFieldSize.ToString());
+                if (headerLengthIncludesHeaderToggle != null) headerLengthIncludesHeaderToggle.SetIsOnWithoutNotify(frame.lengthIncludesHeader);
+                if (headerFixedTotalInput != null) headerFixedTotalInput.SetTextWithoutNotify(frame.fixedTotalLength.ToString());
                 if (checksumDropdown != null) checksumDropdown.SetValueWithoutNotify((int)frame.checksum);
                 if (idleFlushInput != null) idleFlushInput.SetTextWithoutNotify(frame.idleFlushMs.ToString());
 
@@ -438,6 +451,10 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             }
 
             if (fixedLengthInput != null && int.TryParse(fixedLengthInput.text, out var fixedLength)) frame.fixedLength = Mathf.Clamp(fixedLength, 1, 65536);
+            if (headerLengthOffsetInput != null && int.TryParse(headerLengthOffsetInput.text, out var lengthOffset)) frame.lengthFieldOffset = Mathf.Clamp(lengthOffset, 0, 65535);
+            if (headerLengthSizeInput != null && int.TryParse(headerLengthSizeInput.text, out var lengthSize)) frame.lengthFieldSize = Mathf.Clamp(lengthSize, 1, 4);
+            if (headerLengthIncludesHeaderToggle != null) frame.lengthIncludesHeader = headerLengthIncludesHeaderToggle.isOn;
+            if (headerFixedTotalInput != null && int.TryParse(headerFixedTotalInput.text, out var fixedTotal)) frame.fixedTotalLength = Mathf.Clamp(fixedTotal, 0, 65536);
             if (idleFlushInput != null && int.TryParse(idleFlushInput.text, out var idleFlush)) frame.idleFlushMs = Mathf.Clamp(idleFlush, 0, 600000);
 
             var table = device.EventTable;
@@ -462,6 +479,7 @@ namespace DreemurrStudio.SerialPortSystem.DEMO
             if (delimiterRow != null) delimiterRow.gameObject.SetActive(mode == FrameMode.Delimiter);
             if (headerRow != null) headerRow.gameObject.SetActive(mode == FrameMode.HeaderLength);
             if (fixedLengthRow != null) fixedLengthRow.gameObject.SetActive(mode == FrameMode.FixedLength);
+            if (headerLengthRow != null) headerLengthRow.gameObject.SetActive(mode == FrameMode.HeaderLength);
         }
 
         private void ToggleOpen()
